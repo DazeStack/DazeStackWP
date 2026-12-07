@@ -10,7 +10,7 @@ if [ -z "${BASH_VERSION:-}" ]; then
 fi
 
 ################################################################################
-# DazeStack WP v0.1.1
+# DazeStack WP v0.1.2
 # Tagline: Laze while your WordPress stack builds itself.
 # Series: DazeStack - tools that let you laze while the code does the work.
 # Description: Production-ready, fully automated WordPress LEMP platform with per-site
@@ -32,7 +32,7 @@ INSTALLER_NAME="DazeStack WP"
 INSTALLER_TAGLINE="Laze while your WordPress stack builds itself."
 INSTALLER_SERIES="DazeStack"
 INSTALLER_DESCRIPTION="Production-ready, fully automated WordPress LEMP platform. The idea was to automate and make it full fledged as much as possible."
-INSTALLER_VERSION="0.1.1"
+INSTALLER_VERSION="0.1.2"
 INSTALLER_EDITION="Core"
 INSTALLER_AUTHOR="Ashish Dungdung"
 INSTALLER_WEBSITE="https://ashishdungdung.com"
@@ -88,9 +88,16 @@ ENCRYPTION_CIPHER="aes-256-cbc"
 ENABLE_SECURITY_HEADERS=${ENABLE_SECURITY_HEADERS:-true}
 ENABLE_REDIS_PERSISTENCE=${ENABLE_REDIS_PERSISTENCE:-false}
 ENABLE_AGGRESSIVE_CLEANUP=${ENABLE_AGGRESSIVE_CLEANUP:-false}
-PHP_TARGET_VERSION=${PHP_TARGET_VERSION:-"8.5"}
+PHP_TARGET_VERSION=${PHP_TARGET_VERSION:-"8.6"}
 ENABLE_REDIS_ACL=${ENABLE_REDIS_ACL:-true}
 BACKUP_INCLUDE_FILES=${BACKUP_INCLUDE_FILES:-false}
+# Capture whether compression flags/levels were explicitly supplied by the caller
+_ENV_SET_DYNAMIC_BROTLI="${ENABLE_DYNAMIC_BROTLI+true}"
+_ENV_SET_DYNAMIC_ZSTD="${ENABLE_DYNAMIC_ZSTD+true}"
+_ENV_SET_GZIP_COMP_LEVEL="${GZIP_COMP_LEVEL+true}"
+_ENV_SET_BROTLI_COMP_LEVEL="${BROTLI_COMP_LEVEL+true}"
+_ENV_SET_ZSTD_COMP_LEVEL="${ZSTD_COMP_LEVEL+true}"
+
 ENABLE_HTTP3=${ENABLE_HTTP3:-true}
 ENABLE_BROTLI=${ENABLE_BROTLI:-true}
 ENABLE_ZSTD=${ENABLE_ZSTD:-false}
@@ -130,7 +137,7 @@ ENABLE_MARIADB_OFFICIAL_REPO=${ENABLE_MARIADB_OFFICIAL_REPO:-false}
 MARIADB_TARGET_VERSION=${MARIADB_TARGET_VERSION:-"11.4"}
 ENABLE_REDIS_OFFICIAL_REPO=${ENABLE_REDIS_OFFICIAL_REPO:-false}
 ENABLE_NGINX_SOURCE_BUILD=${ENABLE_NGINX_SOURCE_BUILD:-true}
-NGINX_SOURCE_VERSION=${NGINX_SOURCE_VERSION:-"1.30.4"}
+NGINX_SOURCE_VERSION=${NGINX_SOURCE_VERSION:-"latest-stable"}
 NGINX_SOURCE_BUILD_ROOT=${NGINX_SOURCE_BUILD_ROOT:-"/usr/local/src/dazestack-wp"}
 NGINX_BROTLI_REPO=${NGINX_BROTLI_REPO:-"https://github.com/google/ngx_brotli.git"}
 NGINX_BROTLI_REF=${NGINX_BROTLI_REF:-"master"}
@@ -164,7 +171,7 @@ CLI_WRAPPER="/usr/local/sbin/dazestack-wp"
 
 # PHP packages that may be merged/built-in (avoid hard failure if absent)
 PHP_OPTIONAL_PACKAGES=()
-ONDREJ_PHP_PPA_REGEX="ondrej/php|LP-PPA-ondrej-php|deb.sury.org"
+ONDREJ_PHP_PPA_REGEX="ondrej/php|LP-PPA-ondrej-php|deb.sury.org|packages.sury.org"
 ONDREJ_PHP_PREF_FILE="/etc/apt/preferences.d/ondrej-php"
 ONDREJ_NGINX_PPA="ppa:ondrej/nginx"
 ONDREJ_NGINX_PPA_REGEX="ondrej/nginx|LP-PPA-ondrej-nginx|LP-PPA-ondrej-nginx-mainline"
@@ -573,7 +580,9 @@ hostname_resolves() {
     fi
 
     if command -v host >/dev/null 2>&1; then
-        host -W 2 "$host" 2>/dev/null | grep -qiE "has address|has IPv6 address"
+        local host_out=""
+        host_out=$(host -W 2 "$host" 2>/dev/null || true)
+        grep -qiE "has address|has IPv6 address" <<< "$host_out"
         return $?
     fi
 
@@ -712,7 +721,9 @@ validate_redis_connection() {
     local attempt=0
     
     while [[ $attempt -lt $max_attempts ]]; do
-        if redis-cli -a "$password" PING 2>/dev/null | grep -q "PONG"; then
+        local ping_out=""
+        ping_out=$(redis-cli -a "$password" PING 2>/dev/null || true)
+        if grep -q "PONG" <<< "$ping_out"; then
             return 0
         fi
         ((++attempt))
@@ -1003,7 +1014,7 @@ initialize_registries() {
     
     cat > "$REGISTRY_FILE" <<DOMAIN_REG
 {
-  "version": "0.1.0",
+  "version": "${INSTALLER_VERSION}",
   "domains": {},
   "metadata": {
     "total": 0,
@@ -1022,7 +1033,7 @@ DOMAIN_REG
 
     cat > "$STATE_DIR/redis-allocator.json" <<REDIS_ALLOC
 {
-  "version": "0.1.0",
+  "version": "${INSTALLER_VERSION}",
   "allocations": {},
   "free_databases": $free_dbs_json,
   "metadata": {
@@ -1217,6 +1228,7 @@ domain_register() {
            --arg db_user "$db_user" \
            --arg site_title "$site_title" \
            --arg admin_email "$admin_email" \
+           --arg ver "$INSTALLER_VERSION" \
         '.domains[$domain] = {
             redis_db: ($redis_db|tonumber),
             php_pool: $pool,
@@ -1230,7 +1242,7 @@ domain_register() {
             cdn_updated_at: now,
             created_at: now,
             status: "active",
-            version: "0.1.0"
+            version: $ver
         } | 
         .metadata.total += 1 |
         .metadata.last_updated = now' \
@@ -1469,13 +1481,13 @@ detect_mysql_socket() {
     
     # Method 1: Ask mysqladmin
     if command -v mysqladmin &>/dev/null; then
-        socket=$(mysqladmin variables 2>/dev/null | grep "^| socket" | awk '{print $4}' | tr -d '|' | xargs)
+        socket=$(mysqladmin variables 2>/dev/null | grep "^| socket" | awk '{print $4}' | tr -d '|' | xargs || true)
     fi
     
     # Method 2: Parse MySQL configuration
     if [[ -z "$socket" ]]; then
         if [[ -d /etc/mysql ]]; then
-            socket=$(grep -r "^socket" /etc/mysql/ 2>/dev/null | head -1 | awk '{print $3}' | tr -d '"' | xargs)
+            socket=$(grep -r "^socket" /etc/mysql/ 2>/dev/null | head -1 | awk '{print $3}' | tr -d '"' | xargs || true)
         fi
     fi
     
@@ -1491,7 +1503,7 @@ detect_mysql_socket() {
     
     # Method 4: Use MySQL to find itself
     if [[ -z "$socket" ]] && command -v mysql &>/dev/null; then
-        socket=$(mysql -e "SHOW VARIABLES LIKE 'socket';" 2>/dev/null | awk 'NR==2 {print $2}')
+        socket=$(mysql -e "SHOW VARIABLES LIKE 'socket';" 2>/dev/null | awk 'NR==2 {print $2}' || true)
     fi
     
     if [[ -z "$socket" ]]; then
@@ -1815,7 +1827,7 @@ safe_apt_install() {
     # If a previous Nginx package transaction is stuck, try to self-heal first.
     local dpkg_audit=""
     dpkg_audit=$(dpkg --audit 2>/dev/null || true)
-    if [[ -n "$dpkg_audit" ]] && echo "$dpkg_audit" | grep -qiE '(^|[[:space:]])nginx([[:space:]]|$)|nginx-common'; then
+    if [[ -n "$dpkg_audit" ]] && grep -qiE '(^|[[:space:]])nginx([[:space:]]|$)|nginx-common' <<< "$dpkg_audit"; then
         log_warn "Detected partially configured Nginx packages; attempting recovery"
         sync_nginx_preinstall_state "Nginx configuration invalid after disabling known module loader files" 1
         DEBIAN_FRONTEND=noninteractive dpkg --configure -a >/dev/null 2>&1 || true
@@ -1856,7 +1868,7 @@ safe_apt_install() {
             DEBIAN_FRONTEND=noninteractive apt-get -f install -y >/dev/null 2>&1 || true
             apt-get update >/dev/null 2>&1 || true
         fi
-        ((attempt++))
+        ((++attempt))
     done
 
     log_error "Package installation failed: ${packages[*]}"
@@ -1906,25 +1918,26 @@ check_php_package_availability() {
     
     if [[ ${#missing[@]} -gt 0 ]]; then
         log_error "PHP $PHP_VERSION packages not available: ${missing[*]}"
-        local _chk_major
+        local _chk_major _chk_ver
         _chk_major=$(. /etc/os-release 2>/dev/null && echo "${VERSION_ID%%.*}" || echo "24")
-        if [[ "$_chk_major" -ge 26 ]]; then
-            log_error "Ubuntu $_chk_major: ensure php${PHP_VERSION} is available in the official Ubuntu archive"
+        _chk_ver=$(. /etc/os-release 2>/dev/null && echo "${VERSION_ID:-${_chk_major}.04}" || echo "${_chk_major}.04")
+        if [[ "$PHP_VERSION" == "8.5" && "$_chk_major" -ge 26 ]]; then
+            log_error "Ubuntu $_chk_ver: ensure php${PHP_VERSION} is available in the official Ubuntu archive"
         else
-            log_error "Ensure ppa:ondrej/php is reachable and supports Ubuntu ${major:-24}.${minor:-04}"
+            log_error "Ensure Sury PHP (packages.sury.org/php) or ppa:ondrej/php is reachable for Ubuntu ${_chk_ver} (PHP ${PHP_VERSION})"
         fi
         return 1
     fi
     
     if [[ ${#ppa_missing[@]} -gt 0 ]]; then
-        log_error "Ondrej PHP PPA not detected for core packages: ${ppa_missing[*]}"
-        log_error "The PPA may not publish PHP $PHP_VERSION for this Ubuntu release yet"
-        log_info "Options: wait for the PPA, switch mirrors, or set PHP_TARGET_VERSION=8.4"
+        log_error "Ondrej/Sury PHP repository not detected for core packages: ${ppa_missing[*]}"
+        log_error "The repository may not publish PHP $PHP_VERSION for this Ubuntu release yet"
+        log_info "Options: wait for the PPA/Sury repo, switch mirrors, or set PHP_TARGET_VERSION=8.5"
         return 1
     fi
 
     if [[ ${#wrong_origin[@]} -gt 0 ]]; then
-        log_error "Core PHP packages not selected from Ondrej PPA: ${wrong_origin[*]}"
+        log_error "Core PHP packages not selected from Ondrej/Sury PHP repo: ${wrong_origin[*]}"
         log_error "Aborting to avoid mixed PHP sources"
         log_info "Check APT pinning or other PHP repositories, then re-run"
         return 1
@@ -2095,7 +2108,7 @@ ensure_ondrej_php_preferred() {
 
         log_error "Ondrej PHP PPA not detected for PHP $PHP_VERSION packages"
         log_error "The PPA may not publish PHP $PHP_VERSION for this Ubuntu release yet"
-        log_info "Options: wait for the PPA, switch mirrors, or set PHP_TARGET_VERSION=8.4"
+        log_info "Options: wait for the PPA/Sury repo, switch mirrors, or set PHP_TARGET_VERSION=8.5"
         return 1
     fi
 
@@ -2111,12 +2124,11 @@ Pin-Priority: 1001
 Package: php${PHP_VERSION} php${PHP_VERSION}-*
 Pin: origin "deb.sury.org"
 Pin-Priority: 1001
-EOF
 
-    apt-get update >/dev/null 2>&1 || {
-        log_error "Failed to update package lists after pinning Ondrej PHP PPA"
-        return 1
-    }
+Package: php${PHP_VERSION} php${PHP_VERSION}-*
+Pin: origin "packages.sury.org"
+Pin-Priority: 1001
+EOF
     return 0
 }
 
@@ -2154,12 +2166,12 @@ verify_php_installation() {
     local missing_mods=()
     
     for mod in "${required[@]}"; do
-        if ! echo "$modules" | grep -qx "$mod"; then
+        if ! grep -qx "$mod" <<< "$modules"; then
             missing_mods+=("$mod")
         fi
     done
     
-    if ! echo "$modules" | grep -qx "mysqli" && ! echo "$modules" | grep -qx "mysqlnd"; then
+    if ! grep -qx "mysqli" <<< "$modules" && ! grep -qx "mysqlnd" <<< "$modules"; then
         missing_mods+=("mysqli/mysqlnd")
     fi
     
@@ -2242,7 +2254,12 @@ configure_cloudflare_realip() {
         return 1
     fi
     
-    local tmp_file="/tmp/cloudflare-ips.conf.$$"
+    local tmp_file
+    tmp_file=$(mktemp /tmp/cloudflare-ips.conf.XXXXXX 2>/dev/null || echo "")
+    if [[ -z "$tmp_file" ]]; then
+        log_warn "Failed to allocate temporary file for Cloudflare IP update"
+        return 1
+    fi
     
     {
         echo "# Cloudflare IP ranges"
@@ -2276,7 +2293,8 @@ CLOUDFLARE_IPS_V4_URL="https://www.cloudflare.com/ips-v4"
 CLOUDFLARE_IPS_V6_URL="https://www.cloudflare.com/ips-v6"
 CLOUDFLARE_CONF="/etc/nginx/conf.d/dazestack-wp-cloudflare-ips.conf"
 
-tmp_file="/tmp/cloudflare-ips.conf.$$"
+tmp_file=$(mktemp /tmp/cloudflare-ips.conf.XXXXXX)
+trap 'rm -f "$tmp_file" 2>/dev/null || true' EXIT
 {
   echo "# Cloudflare IP ranges"
   curl -fsSL --connect-timeout 10 --max-time 30 "$CLOUDFLARE_IPS_V4_URL" 2>/dev/null | sed 's/^/set_real_ip_from /;s/$/;/' || true
@@ -2309,24 +2327,29 @@ Security:
 - Always Use HTTPS: On
 - Automatic HTTPS Rewrites: On
 - HSTS: Enabled (aligns with Nginx HSTS headers)
+- Rate Limiting / PHP IP Checks: Rely on $_SERVER['REMOTE_ADDR'] in PHP-FPM (rewritten safely by ngx_http_realip_module from CF-Connecting-IP via dazestack-wp-cloudflare-ips.conf); never trust arbitrary X-Forwarded-For headers.
 
-Performance:
+Performance & Compression:
 - HTTP/3 (QUIC): On (if available on your plan)
-- Brotli: On
-- Auto Minify: CSS/JS/HTML On (optional; test with plugins)
-- Early Hints: On (optional)
+- Edge Brotli/Zstd: On at Cloudflare edge; keep dynamic Brotli/Zstd OFF on origin (gzip on) to prevent FastCGI buffer truncation (0-byte blank pages).
+- Early Hints (103): On (optional)
 
-Caching:
+Caching & Edge Worker Guardrails:
 - Cache Level: Standard
-- Browser Cache TTL: 1 year (static assets handled by Nginx too)
-- Cache Rules: Do NOT cache wp-admin, wp-login, or cart/checkout pages
+- Browser Cache TTL: Keep HTML short (e.g. 60-600s) while keeping static assets under /wp-content/ and /wp-includes/ long-lived; do NOT mark dynamic .xml/.txt files (wp-sitemap.xml, robots.txt, ads.txt) as immutable.
+- Cache Rules / Workers:
+  * Cache GET requests only (never store HEAD/POST in shared edge caches).
+  * Exclude /wp-admin*, /wp-login.php, /wp-cron.php, /xmlrpc.php, /wp-json*, /cart*, /checkout*, /my-account*.
+  * Bypass on WordPress auth/cart cookies (wordpress_logged_in_, comment_author_, wp-postpass_, woocommerce_).
+  * Never store responses carrying Set-Cookie or empty/truncated HTML bodies (< 64 bytes) in shared edge caches.
+  * Strip tracking query params (utm_*, fbclid, gclid, _ga, etc.) at edge if not varying content.
 
 Network:
 - WebSockets: On (for real-time plugins)
 
 Notes:
 - This installer configures real client IPs via CF-Connecting-IP.
-- For full-page cache at Cloudflare, ensure WordPress admin and dynamic paths are excluded.
+- Run `dazestack-wp flush-cache --all` after deployments to clear Redis, OPcache, PHP-FPM, and Nginx microcache together before purging Cloudflare.
 CF_REC
     chmod 644 "$CONFIG_DIR/cloudflare-recommended.txt"
 }
@@ -2342,7 +2365,7 @@ configure_firewall_preserve() {
     if command -v sshd &>/dev/null; then
         ssh_port=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}' || echo "22")
     else
-        ssh_port=$(grep -E '^Port ' /etc/ssh/sshd_config 2>/dev/null | awk '{print $2}' | tail -1)
+        ssh_port=$(grep -E '^Port ' /etc/ssh/sshd_config 2>/dev/null | awk '{print $2}' | tail -1 || true)
         [[ -z "$ssh_port" ]] && ssh_port="22"
     fi
     
@@ -2353,7 +2376,9 @@ configure_firewall_preserve() {
         ufw allow 443/udp >/dev/null 2>&1 || true
     fi
     
-    if ufw status | grep -q "Status: active"; then
+    local ufw_out=""
+    ufw_out=$(ufw status 2>/dev/null || true)
+    if grep -q "Status: active" <<< "$ufw_out"; then
         log_success "UFW rules updated (existing rules preserved)"
         return 0
     fi
@@ -2417,7 +2442,9 @@ detect_http3_support() {
     fi
     # Only treat HTTP/3 as available when the HTTP/3 module is compiled in.
     # Avoid matching unrelated "quic" strings that can cause false positives.
-    if nginx -V 2>&1 | grep -qiE '(^|[[:space:]])--with-http_v3_module([[:space:]]|$)'; then
+    local nginx_v_out=""
+    nginx_v_out=$(nginx -V 2>&1 || true)
+    if grep -qiE '(^|[[:space:]])--with-http_v3_module([[:space:]]|$)' <<< "$nginx_v_out"; then
         HTTP3_AVAILABLE=true
         log_success "HTTP/3 support detected"
     else
@@ -2544,15 +2571,54 @@ http {
 NGINX_MAIN
 }
 
-write_nginx_security_snippet() {
-    cat > /etc/nginx/snippets/wordpress-security.conf <<'NGINX_SECURITY'
-# Security Headers
+write_nginx_http3_alt_svc_snippet() {
+    local active="${1:-false}"
+    mkdir -p /etc/nginx/snippets
+    if [[ "$active" == "true" ]]; then
+        {
+            echo "# HTTP/3 Alt-Svc headers (included inside location blocks with add_header on HTTP/3 vhosts)"
+            echo "add_header Alt-Svc 'h3=\":443\"; ma=86400' always;"
+            echo "add_header Alt-Svc 'h3-29=\":443\"; ma=86400' always;"
+            if [[ "${ENABLE_HTTP3_HQ:-false}" == "true" ]]; then
+                echo "add_header Alt-Svc 'hq-29=\":443\"; ma=86400' always;"
+            fi
+        } > /etc/nginx/snippets/wordpress-http3-headers.conf
+    else
+        cat > /etc/nginx/snippets/wordpress-http3-headers.conf <<'NGINX_H3_OFF'
+# HTTP/3 Alt-Svc headers inactive
+NGINX_H3_OFF
+    fi
+}
+
+write_nginx_security_headers_snippet() {
+    if [[ ! -f /etc/nginx/snippets/wordpress-http3-headers.conf ]]; then
+        write_nginx_http3_alt_svc_snippet "false"
+    fi
+    if [[ "$ENABLE_SECURITY_HEADERS" != "true" ]]; then
+        cat > /etc/nginx/snippets/wordpress-security-headers.conf <<'NGINX_SECHDR_OFF'
+# Security headers disabled by configuration
+add_header Vary "Accept-Encoding" always;
+NGINX_SECHDR_OFF
+        return 0
+    fi
+
+    cat > /etc/nginx/snippets/wordpress-security-headers.conf <<'NGINX_SECHDR'
+# Security Headers (included in server{} and location{} blocks with add_header to preserve Nginx header inheritance)
 add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
 add_header X-Frame-Options "SAMEORIGIN" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header X-XSS-Protection "1; mode=block" always;
 add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
+add_header Vary "Accept-Encoding" always;
+NGINX_SECHDR
+}
+
+write_nginx_security_snippet() {
+    write_nginx_security_headers_snippet
+    cat > /etc/nginx/snippets/wordpress-security.conf <<'NGINX_SECURITY'
+# Security Headers
+include /etc/nginx/snippets/wordpress-security-headers.conf;
 
 # FastCGI Buffers (optimized for high-payload pages and catalogs in RAM)
 fastcgi_buffers 64 64k;
@@ -2575,18 +2641,34 @@ NGINX_SECURITY
 write_nginx_performance_snippet() {
     detect_brotli_support
     detect_zstd_support
+    local perf_conf="/etc/nginx/snippets/wordpress-performance.conf"
     local gzip_level="${GZIP_COMP_LEVEL:-5}"
     local brotli_level="${BROTLI_COMP_LEVEL:-5}"
     local zstd_level="${ZSTD_COMP_LEVEL:-3}"
     local dynamic_brotli="${ENABLE_DYNAMIC_BROTLI:-false}"
     local dynamic_zstd="${ENABLE_DYNAMIC_ZSTD:-false}"
 
-    # If env var is not explicitly set, preserve on-disk state if already configured
-    if [[ -z "${ENABLE_DYNAMIC_BROTLI:-}" ]] && grep -qE '^\s*brotli\s+on;' /etc/nginx/snippets/wordpress-performance.conf 2>/dev/null; then
+    # Preserve on-disk state if caller did not explicitly override via env/CLI
+    if [[ -z "${_ENV_SET_DYNAMIC_BROTLI:-}" ]] && grep -qE '^\s*brotli\s+on;' "$perf_conf" 2>/dev/null; then
         dynamic_brotli="true"
     fi
-    if [[ -z "${ENABLE_DYNAMIC_ZSTD:-}" ]] && grep -qE '^\s*zstd\s+on;' /etc/nginx/snippets/wordpress-performance.conf 2>/dev/null; then
+    if [[ -z "${_ENV_SET_DYNAMIC_ZSTD:-}" ]] && grep -qE '^\s*zstd\s+on;' "$perf_conf" 2>/dev/null; then
         dynamic_zstd="true"
+    fi
+    if [[ -z "${_ENV_SET_GZIP_COMP_LEVEL:-}" ]] && [[ -f "$perf_conf" ]]; then
+        local disk_gzip=""
+        disk_gzip=$(grep -E '^\s*gzip_comp_level\s+' "$perf_conf" 2>/dev/null | awk '{print $2}' | tr -d ';' | head -1 || true)
+        [[ "$disk_gzip" =~ ^[0-9]+$ ]] && gzip_level="$disk_gzip"
+    fi
+    if [[ -z "${_ENV_SET_BROTLI_COMP_LEVEL:-}" ]] && [[ -f "$perf_conf" ]]; then
+        local disk_brotli=""
+        disk_brotli=$(grep -E '^\s*brotli_comp_level\s+' "$perf_conf" 2>/dev/null | awk '{print $2}' | tr -d ';' | head -1 || true)
+        [[ "$disk_brotli" =~ ^[0-9]+$ ]] && brotli_level="$disk_brotli"
+    fi
+    if [[ -z "${_ENV_SET_ZSTD_COMP_LEVEL:-}" ]] && [[ -f "$perf_conf" ]]; then
+        local disk_zstd=""
+        disk_zstd=$(grep -E '^\s*zstd_comp_level\s+' "$perf_conf" 2>/dev/null | awk '{print $2}' | tr -d ';' | head -1 || true)
+        [[ "$disk_zstd" =~ ^[0-9]+$ ]] && zstd_level="$disk_zstd"
     fi
 
     cat > /etc/nginx/snippets/wordpress-performance.conf <<NGINX_PERF
@@ -2747,6 +2829,7 @@ write_nginx_image_optimization_snippet() {
         cat > /etc/nginx/snippets/wordpress-images.conf <<'NGINX_IMG_DISABLED'
 # Image optimization disabled (fallback to standard caching)
 location ~* \.(?:jpe?g|png|webp|avif)$ {
+    include /etc/nginx/snippets/wordpress-security-headers.conf;
     expires 365d;
     add_header Cache-Control "public, immutable";
     access_log off;
@@ -2758,7 +2841,8 @@ NGINX_IMG_DISABLED
     cat > /etc/nginx/snippets/wordpress-images.conf <<'NGINX_IMG'
 # Image optimization (serve AVIF/WebP when available)
 location ~* \.(?:jpe?g|png|webp|avif)$ {
-    add_header Vary Accept;
+    include /etc/nginx/snippets/wordpress-security-headers.conf;
+    add_header Vary Accept always;
     try_files $uri$dazestack_img_suffix $uri =404;
     expires 365d;
     add_header Cache-Control "public, immutable";
@@ -2978,6 +3062,20 @@ map $http_cache_control $skip_cache_cache_control {
 map $http_pragma $skip_cache_pragma {
     default 0;
     ~*no-cache 1;
+}
+
+# Prevent FastCGI cache poisoning/session leaks when upstream sets auth/session/cart cookies
+# while still allowing fastcgi_ignore_headers Set-Cookie to cache benign tracking/pref cookies.
+map $upstream_http_set_cookie $skip_cache_set_cookie {
+    default 0;
+    ~*wordpress_logged_in 1;
+    ~*wordpress_sec 1;
+    ~*wp-postpass_ 1;
+    ~*wp_postpass 1;
+    ~*woocommerce_items_in_cart 1;
+    ~*woocommerce_cart_hash 1;
+    ~*wp_woocommerce_session_ 1;
+    ~*PHPSESSID 1;
 }
 
 map "$skip_cache_cookie$skip_cache_method$skip_cache_uri$skip_cache_auth$skip_cache_args$skip_cache_cache_control$skip_cache_pragma" $skip_cache_request {
@@ -3359,7 +3457,7 @@ disable_extracted_nginx_modules() {
 recover_nginx_module_version_mismatch() {
     local test_output="${1:-}"
     [[ -z "$test_output" ]] && return 1
-    echo "$test_output" | grep -qiE 'module ".+" version [0-9]+ instead of [0-9]+ in /etc/nginx/modules-enabled/' || return 1
+    grep -qiE 'module ".+" version [0-9]+ instead of [0-9]+ in /etc/nginx/modules-enabled/' <<< "$test_output" || return 1
     if disable_extracted_nginx_modules "$test_output"; then
         log_warn "Detected Nginx module ABI mismatch; retrying without incompatible module loader files"
         return 0
@@ -3370,9 +3468,9 @@ recover_nginx_module_version_mismatch() {
 recover_nginx_unknown_optional_directive() {
     local test_output="${1:-}"
     [[ -z "$test_output" ]] && return 1
-    echo "$test_output" | grep -qiE 'unknown directive "(brotli|zstd|http3_hq|quic_retry|quic_gso|ssl_early_data|http3)"' || return 1
+    grep -qiE 'unknown directive "(brotli|zstd|http3_hq|quic_retry|quic_gso|ssl_early_data|http3)"' <<< "$test_output" || return 1
     local directive
-    directive=$(echo "$test_output" | sed -n 's/.*unknown directive "\([^"]\+\)".*/\1/p' | head -1)
+    directive=$(sed -n 's/.*unknown directive "\([^"]\+\)".*/\1/p' <<< "$test_output" | head -n 1 || true)
     log_warn "Detected unsupported Nginx directive (${directive:-unknown}); regenerating optional feature snippets"
     regenerate_nginx_snippets
     return 0
@@ -3381,7 +3479,7 @@ recover_nginx_unknown_optional_directive() {
 recover_nginx_missing_module_file() {
     local test_output="${1:-}"
     [[ -z "$test_output" ]] && return 1
-    echo "$test_output" | grep -qiE 'dlopen\(\) ".+" failed \(.+cannot open shared object file' || return 1
+    grep -qiE 'dlopen\(\) ".+" failed \(.+cannot open shared object file' <<< "$test_output" || return 1
     if disable_extracted_nginx_modules "$test_output"; then
         declare -F write_nginx_dynamic_module_conf >/dev/null 2>&1 && { write_nginx_dynamic_module_conf || true; }
         log_warn "Detected missing Nginx module file; rebuilt module loader configuration"
@@ -4175,13 +4273,13 @@ build_nginx_from_source() {
 detect_bbr_support() {
     local available
     available=$(sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null || true)
-    if echo "$available" | grep -qw bbr; then
+    if grep -qw bbr <<< "$available"; then
         return 0
     fi
     if command -v modprobe >/dev/null 2>&1; then
         if modprobe tcp_bbr >/dev/null 2>&1; then
             available=$(sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null || true)
-            if echo "$available" | grep -qw bbr; then
+            if grep -qw bbr <<< "$available"; then
                 return 0
             fi
         fi
@@ -4575,31 +4673,101 @@ phase_system_prerequisites() {
     PHASE_CURRENT=1
 }
 
+setup_sury_php_repo() {
+    log_info "Configuring official Sury PHP repository (packages.sury.org/php)..."
+    local sury_active="false"
+    local src_file=""
+    for src_file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+        [[ -f "$src_file" ]] || continue
+        if grep -qE '^[[:space:]]*[^#].*packages\.sury\.org/php' "$src_file" 2>/dev/null; then
+            if ! grep -qiE '^[[:space:]]*Enabled:[[:space:]]*no([[:space:]]|$)' "$src_file" 2>/dev/null; then
+                sury_active="true"
+                break
+            fi
+        fi
+    done
+    if [[ "$sury_active" == "true" && -f /usr/share/keyrings/debsuryorg-archive-keyring.gpg ]]; then
+        log_debug "Sury PHP repository already configured"
+        return 0
+    fi
+
+    if ! command -v curl >/dev/null 2>&1; then
+        safe_apt_install curl ca-certificates lsb-release || return 1
+    fi
+
+    local codename=""
+    codename=$(. /etc/os-release 2>/dev/null && echo "${VERSION_CODENAME:-}" || true)
+    [[ -z "$codename" ]] && codename=$(lsb_release -cs 2>/dev/null || echo "noble")
+
+    local keyring_deb=""
+    keyring_deb=$(mktemp /tmp/debsuryorg-archive-keyring.XXXXXX.deb 2>/dev/null || echo "")
+    [[ -n "$keyring_deb" ]] || return 1
+
+    if ! curl -fsSLo "$keyring_deb" "https://packages.sury.org/debsuryorg-archive-keyring.deb" 2>/dev/null; then
+        rm -f "$keyring_deb" 2>/dev/null || true
+        return 1
+    fi
+    if ! dpkg -i "$keyring_deb" >/dev/null 2>&1; then
+        rm -f "$keyring_deb" 2>/dev/null || true
+        return 1
+    fi
+    rm -f "$keyring_deb" 2>/dev/null || true
+
+    if [[ ! -f /usr/share/keyrings/debsuryorg-archive-keyring.gpg ]]; then
+        log_warn "Sury keyring file missing after package install"
+        return 1
+    fi
+
+    cat > /etc/apt/sources.list.d/dazestack-php-sury.sources <<SURY_SRC
+Types: deb
+URIs: https://packages.sury.org/php/
+Suites: ${codename}
+Components: main
+Signed-By: /usr/share/keyrings/debsuryorg-archive-keyring.gpg
+SURY_SRC
+
+    log_success "Sury PHP repository configured for suite '$codename'"
+    return 0
+}
+
 phase_php_installation() {
     log_section "Phase 2: PHP Installation"
     set_log_context "Phase-2" "PHP"
     
-    log_info "Adding PHP repository..."
-    if [[ "$PHP_TARGET_VERSION" != "8.5" ]]; then
-        log_warn "This release is tuned for PHP 8.5 (current target: $PHP_TARGET_VERSION)"
+    log_info "Configuring PHP $PHP_TARGET_VERSION repository..."
+    if [[ "$PHP_TARGET_VERSION" != "8.6" ]]; then
+        log_warn "This release defaults to PHP 8.6 (current target: $PHP_TARGET_VERSION)"
     fi
 
-    # Ubuntu 26+ (Resolute) ships PHP 8.5 natively; ppa:ondrej/php has no release
-    # file for that suite and causes apt-get update to exit 100. Skip the PPA.
+    # Ubuntu 26.04 natively ships PHP 8.5 (not 8.6), and Launchpad ppa:ondrej/php
+    # does not publish PHP 8.6 for Resolute. Prefer packages.sury.org/php/ for
+    # PHP 8.6+ on both Ubuntu 24.04 (noble) and 26.04 (resolute), while keeping
+    # native archive support when PHP_TARGET_VERSION=8.5 on Ubuntu 26+.
     local _os_major
     _os_major=$(. /etc/os-release 2>/dev/null && echo "${VERSION_ID%%.*}" || echo "24")
-    if [[ "$_os_major" -ge 26 ]]; then
-        log_info "Ubuntu $_os_major detected — using native PHP packages (skipping ppa:ondrej/php)"
+    if ! package_available "php${PHP_TARGET_VERSION}-fpm"; then
+        if ! setup_sury_php_repo; then
+            if [[ "$_os_major" -lt 26 ]]; then
+                log_warn "Sury repo setup failed; falling back to ppa:ondrej/php"
+                add-apt-repository -y ppa:ondrej/php > /dev/null 2>&1 || {
+                    log_error "Failed to add PHP repository (Sury and ppa:ondrej/php)"
+                    exit 1
+                }
+            else
+                log_error "Failed to configure Sury PHP repository for PHP $PHP_TARGET_VERSION on Ubuntu $_os_major"
+                exit 1
+            fi
+        fi
     else
-        add-apt-repository -y ppa:ondrej/php > /dev/null 2>&1 || {
-            log_error "Failed to add PHP repository (ppa:ondrej/php)"
-            exit 1
-        }
+        log_info "PHP $PHP_TARGET_VERSION packages already available in configured APT sources"
     fi
 
-    apt-get update > /dev/null 2>&1
+    apt-get update > /dev/null 2>&1 || {
+        log_error "Failed to update package lists"
+        exit 1
+    }
     
-    # Default to PHP 8.5 (stable)
+    # Set active PHP version
     PHP_VERSION="$PHP_TARGET_VERSION"
     
     local php_required_packages=(
@@ -4618,9 +4786,8 @@ phase_php_installation() {
         "php${PHP_VERSION}-bcmath"
         "php${PHP_VERSION}-soap"
     )
-    # php-opcache is a standalone package on PHP < 8.5; on PHP 8.5+ it is
-    # compiled into core and no separate package exists — skip it to avoid
-    # apt errors on Ubuntu 26 / PHP 8.5.
+    # php-opcache is a standalone package on PHP < 8.5; on PHP 8.5+ (including 8.6)
+    # it is compiled directly into core and no separate package exists.
     local _php_major _php_minor
     _php_major=$(echo "$PHP_VERSION" | cut -d. -f1)
     _php_minor=$(echo "$PHP_VERSION" | cut -d. -f2)
@@ -4632,19 +4799,9 @@ phase_php_installation() {
         php_packages+=("php${PHP_VERSION}-${opt}")
     done
     
-    # On Ubuntu 26+ packages come from native Ubuntu repos — skip ondrej preference
-    # pinning which would try to write pins referencing a PPA that doesn't exist.
-    local _phase_os_major
-    _phase_os_major=$(. /etc/os-release 2>/dev/null && echo "${VERSION_ID%%.*}" || echo "24")
-    if [[ "$_phase_os_major" -lt 26 ]]; then
-        ensure_ondrej_php_preferred || exit 1
-    fi
+    ensure_ondrej_php_preferred || exit 1
 
-    if [[ "$_phase_os_major" -ge 26 ]]; then
-        log_info "Checking PHP $PHP_VERSION package availability (official Ubuntu repository)..."
-    else
-        log_info "Checking PHP $PHP_VERSION package availability (ppa:ondrej/php)..."
-    fi
+    log_info "Checking PHP $PHP_VERSION package availability..."
     check_php_package_availability "${php_packages[@]}" || exit 1
     local install_packages=()
     for pkg in "${php_packages[@]}"; do
@@ -4656,6 +4813,13 @@ phase_php_installation() {
     done
     log_info "Installing PHP $PHP_VERSION and extensions..."
     safe_apt_install "${install_packages[@]}" || exit 1
+
+    # Ensure default CLI php binary resolves to the newly installed target version
+    if [[ -x "/usr/bin/php${PHP_VERSION}" ]] && command -v update-alternatives >/dev/null 2>&1; then
+        update-alternatives --set php "/usr/bin/php${PHP_VERSION}" >/dev/null 2>&1 || true
+        [[ -x "/usr/bin/phar${PHP_VERSION}" ]] && update-alternatives --set phar "/usr/bin/phar${PHP_VERSION}" >/dev/null 2>&1 || true
+        [[ -x "/usr/bin/phar.phar${PHP_VERSION}" ]] && update-alternatives --set phar.phar "/usr/bin/phar.phar${PHP_VERSION}" >/dev/null 2>&1 || true
+    fi
     
     local pool_dir="/etc/php/${PHP_VERSION}/fpm/pool.d"
     if ! compgen -G "${pool_dir}/*.conf" >/dev/null; then
@@ -4686,7 +4850,9 @@ phase_php_installation() {
         exit 1
     fi
     
-    if ! php -v 2>/dev/null | head -1 | grep -q "$PHP_VERSION"; then
+    local php_v_out=""
+    php_v_out=$(php -v 2>/dev/null || true)
+    if ! grep -q "$PHP_VERSION" <<< "${php_v_out%%$'\n'*}"; then
         log_error "PHP binary version mismatch after install"
         exit 1
     fi
@@ -4741,14 +4907,17 @@ phase_nginx() {
     set_log_context "Phase-4" "Nginx"
 
     local used_source_build="false"
+    local built_nginx_version=""
     if [[ "$ENABLE_NGINX_SOURCE_BUILD" == "true" ]]; then
         if [[ -z "$NGINX_SOURCE_VERSION" ]]; then
             log_warn "NGINX_SOURCE_VERSION not set; skipping source build"
         else
-            if build_nginx_from_source "$NGINX_SOURCE_VERSION"; then
+            built_nginx_version=$(resolve_nginx_source_version "$NGINX_SOURCE_VERSION")
+            NGINX_SOURCE_VERSION="$built_nginx_version"
+            if build_nginx_from_source "$built_nginx_version"; then
                 used_source_build="true"
                 systemctl enable nginx >/dev/null 2>&1 || true
-                log_success "Nginx source build completed"
+                log_success "Nginx source build completed ($built_nginx_version)"
             else
                 if cache_purge_module_required; then
                     log_error "Nginx source build failed while cache purge module is required; aborting install"
@@ -4800,7 +4969,7 @@ phase_nginx() {
     fi
 
     if [[ "$used_source_build" == "true" ]]; then
-        record_nginx_build_state "source" "$NGINX_SOURCE_VERSION" "success" "source build"
+        record_nginx_build_state "source" "${built_nginx_version:-$NGINX_SOURCE_VERSION}" "success" "source build"
         if [[ "$ENABLE_NGINX_AUTO_UPDATE" == "true" ]]; then
             enable_nginx_auto_update || log_warn "Failed to enable Nginx auto-update"
         else
@@ -5307,7 +5476,7 @@ for db in $databases; do
                     -pass file:"$BACKUP_KEY" 2>/dev/null; then
                     
                     # Securely delete unencrypted backup
-                    shred -u -n 3 "$backup_file" 2>/dev/null
+                    shred -u -n 3 "$backup_file" 2>/dev/null || rm -f "$backup_file" 2>/dev/null
                     chmod 400 "$encrypted_file"
                     
                     log "Backup created and encrypted: $db"
@@ -5394,7 +5563,7 @@ phase_security_hardening() {
     if command -v sshd &>/dev/null; then
         _sec_ssh_port=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}' || echo "22")
     else
-        _sec_ssh_port=$(grep -E '^Port ' /etc/ssh/sshd_config 2>/dev/null | awk '{print $2}' | tail -1)
+        _sec_ssh_port=$(grep -E '^Port ' /etc/ssh/sshd_config 2>/dev/null | awk '{print $2}' | tail -1 || true)
         [[ -z "$_sec_ssh_port" ]] && _sec_ssh_port="22"
     fi
 
@@ -5529,7 +5698,9 @@ phase_health_check() {
     # Check 4: Redis Connectivity
     ((++checks_total))
     if [[ -n "$REDIS_PASSWORD" ]]; then
-        if redis-cli -a "$REDIS_PASSWORD" PING 2>/dev/null | grep -q "PONG"; then
+        local redis_ping_out=""
+        redis_ping_out=$(redis-cli -a "$REDIS_PASSWORD" PING 2>/dev/null || true)
+        if grep -q "PONG" <<< "$redis_ping_out"; then
             log_success "Redis authentication working"
             ((++checks_passed))
         else
@@ -5585,26 +5756,36 @@ phase_health_check() {
     if [[ -f "$NGINX_BUILD_STATE_FILE" ]]; then
         load_nginx_build_state || true
         if [[ "${NGINX_BUILD_TYPE:-package}" == "source" ]]; then
-            ((++checks_total))
-            if nginx -V 2>&1 | grep -qi "http_v3_module"; then
-                log_success "HTTP/3 module present in Nginx build"
-                ((++checks_passed))
-            else
-                log_warn "HTTP/3 module missing in Nginx build"
+            if [[ "${NGINX_BUILD_HTTP3_REQUIRED:-true}" == "true" ]]; then
+                ((++checks_total))
+                local nginx_v_h3=""
+                nginx_v_h3=$(nginx -V 2>&1 || true)
+                if grep -qi "http_v3_module" <<< "$nginx_v_h3"; then
+                    log_success "HTTP/3 module present in Nginx build"
+                    ((++checks_passed))
+                else
+                    log_warn "HTTP/3 module missing in Nginx build"
+                fi
             fi
-            ((++checks_total))
-            if nginx_module_enabled "brotli"; then
-                log_success "Brotli module loaded"
-                ((++checks_passed))
-            else
-                log_warn "Brotli module not loaded"
+            if [[ "${NGINX_BUILD_BROTLI_REQUIRED:-true}" == "true" ]]; then
+                ((++checks_total))
+                if nginx_module_enabled "brotli"; then
+                    log_success "Brotli module loaded"
+                    ((++checks_passed))
+                else
+                    log_warn "Brotli module not loaded"
+                fi
             fi
-            ((++checks_total))
-            if nginx_module_enabled "zstd"; then
-                log_success "Zstd module loaded"
-                ((++checks_passed))
+            if [[ "${NGINX_BUILD_ZSTD_REQUIRED:-false}" == "true" ]]; then
+                ((++checks_total))
+                if nginx_module_enabled "zstd"; then
+                    log_success "Zstd module loaded"
+                    ((++checks_passed))
+                else
+                    log_warn "Zstd module not loaded"
+                fi
             else
-                log_warn "Zstd module not loaded"
+                log_info "Zstd dynamic module disabled by configuration"
             fi
         fi
     fi
@@ -5716,7 +5897,10 @@ phase_summary() {
     echo "  $SCRIPT_NAME cdn-disable <domain>     # Disable CDN for a site"
     echo "  $SCRIPT_NAME cdn-status <domain>      # Show CDN status for a site"
     echo "  $SCRIPT_NAME flush-object-cache       # Flush Redis object cache for all sites"
+    echo "  $SCRIPT_NAME flush-cache [domain|--all] # Multi-tier flush (WP + Redis + Nginx + OPcache)"
     echo "  $SCRIPT_NAME optimize-images <domain|--all> # Generate AVIF/WebP variants"
+    echo "  $SCRIPT_NAME upgrade-php [version]    # Upgrade PHP runtime, FPM pools & vhost sockets"
+    echo "  $SCRIPT_NAME wp-bulk-run <domain> <wp args...> # Run WP-CLI with archive purges paused"
     echo "  $SCRIPT_NAME nginx-source-build <version|stable> # Build Nginx from source"
     echo "  $SCRIPT_NAME rebuild-nginx            # Rebuild source-built Nginx"
     echo "  $SCRIPT_NAME nginx-auto-update --enable|--disable|--run|--status"
@@ -5829,6 +6013,34 @@ vhost_has_domain_server_name() {
     ' "$conf"
 }
 
+find_vhost_files_for_domain() {
+    local domain_raw=$1
+    local domain=""
+    domain=$(validate_domain "$domain_raw") || return 1
+
+    local -A seen=()
+    local primary="/etc/nginx/sites-available/${domain}.conf"
+    if [[ -f "$primary" ]]; then
+        local real_primary=""
+        real_primary=$(readlink -f "$primary" 2>/dev/null || echo "$primary")
+        seen["$real_primary"]=1
+        echo "$primary"
+    fi
+
+    local conf=""
+    while IFS= read -r conf; do
+        [[ -f "$conf" ]] || continue
+        if vhost_has_domain_server_name "$conf" "$domain"; then
+            local real_conf=""
+            real_conf=$(readlink -f "$conf" 2>/dev/null || echo "$conf")
+            if [[ -z "${seen[$real_conf]:-}" ]]; then
+                seen["$real_conf"]=1
+                echo "$conf"
+            fi
+        fi
+    done < <(collect_nginx_vhost_candidates)
+}
+
 find_vhost_file_for_domain() {
     local domain_raw=$1
     local domain=""
@@ -5890,46 +6102,86 @@ enable_http3_for_vhost_file() {
     local enable_early="${ENABLE_TLS_EARLY_DATA:-false}"
     local enable_http3="false"
     [[ "$HTTP3_AVAILABLE" == "true" ]] && enable_http3="true"
+    write_nginx_http3_alt_svc_snippet "$enable_http3"
 
     if awk -v enable_http3="$enable_http3" -v enable_hq="$enable_hq" -v enable_quic="$enable_quic" -v enable_early="$enable_early" '
+        function strip_comment(s) {
+            sub(/#.*$/, "", s)
+            return s
+        }
         function reset_flags() {
             has_ssl=0; has_ssl6=0; has_http2=0; has_quic=0; has_quic6=0;
             has_alt=0; has_alt29=0; has_alt_hq=0;
             has_http3_hq=0; has_quic_retry=0; has_quic_gso=0; has_early=0;
         }
-        function scan_block() {
+        function scan_block(   clean) {
             reset_flags();
             for (i=1; i<=n; i++) {
                 line=buf[i];
-                if (line ~ /listen[[:space:]]+[^;#]*443[^;#]*ssl/) {
+                clean=strip_comment(line);
+                if (clean ~ /listen[[:space:]]+[^;]*443[^;]*ssl/) {
                     has_ssl=1;
-                    if (line ~ /\[::\]:443/) { has_ssl6=1; }
+                    if (clean ~ /\[::\]:443/) { has_ssl6=1; }
                 }
-                if (line ~ /http2[[:space:]]+on;/ || line ~ /listen[[:space:]]+[^;]*443[^;]*http2/) {
+                if (clean ~ /http2[[:space:]]+on;/ || clean ~ /listen[[:space:]]+[^;]*443[^;]*http2/) {
                     has_http2=1;
                 }
-                if (line ~ /listen[[:space:]]+[^;#]*443[^;#]*quic/) { has_quic=1; }
-                if (line ~ /listen[[:space:]]+[^;#]*\[::\]:443[^;#]*quic/) { has_quic6=1; }
-                if (line ~ /Alt-Svc/ && line ~ /h3=/) { has_alt=1; }
-                if (line ~ /Alt-Svc/ && line ~ /h3-29/) { has_alt29=1; }
-                if (line ~ /Alt-Svc/ && line ~ /hq-/) { has_alt_hq=1; }
-                if (line ~ /http3_hq[[:space:]]+on;/) { has_http3_hq=1; }
-                if (line ~ /quic_retry[[:space:]]+/) { has_quic_retry=1; }
-                if (line ~ /quic_gso[[:space:]]+/) { has_quic_gso=1; }
-                if (line ~ /ssl_early_data[[:space:]]+/) { has_early=1; }
+                if (clean ~ /listen[[:space:]]+[^;]*443[^;]*quic/) { has_quic=1; }
+                if (clean ~ /listen[[:space:]]+[^;]*\[::\]:443[^;]*quic/) { has_quic6=1; }
+                if (clean ~ /Alt-Svc/ && clean ~ /h3=/) { has_alt=1; }
+                if (clean ~ /Alt-Svc/ && clean ~ /h3-29/) { has_alt29=1; }
+                if (clean ~ /Alt-Svc/ && clean ~ /hq-/) { has_alt_hq=1; }
+                if (clean ~ /http3_hq[[:space:]]+on;/) { has_http3_hq=1; }
+                if (clean ~ /quic_retry[[:space:]]+/) { has_quic_retry=1; }
+                if (clean ~ /quic_gso[[:space:]]+/) { has_quic_gso=1; }
+                if (clean ~ /ssl_early_data[[:space:]]+/) { has_early=1; }
             }
         }
-        function output_block() {
+        function output_block(   loc_active, loc_depth, loc_seen_open, loc_add_hdr, loc_has_h3_inc, k, lc, c_clean, ob, cb, lbuf, ln) {
             if (has_ssl == 0) {
                 for (i=1; i<=n; i++) print buf[i];
                 return;
             }
             inserted=0;
             sq = sprintf("%c", 39);
+            loc_active=0; loc_depth=0; loc_seen_open=0; loc_add_hdr=0; loc_has_h3_inc=0; ln=0;
             for (i=1; i<=n; i++) {
                 line=buf[i];
+                c_clean=strip_comment(line);
+
+                if (enable_http3 == "true") {
+                    if (!loc_active && c_clean ~ /^[[:space:]]*location[[:space:]]+/) {
+                        loc_active=1; loc_depth=0; loc_seen_open=0; loc_add_hdr=0; loc_has_h3_inc=0; ln=0;
+                    }
+                    if (loc_active) {
+                        lbuf[++ln]=line;
+                        if (c_clean ~ /wordpress-http3-headers\.conf/) loc_has_h3_inc=1;
+                        if (c_clean ~ /wordpress-security-headers\.conf/ || c_clean ~ /add_header[[:space:]]+/) loc_add_hdr=1;
+                        ob=gsub(/{/, "{", c_clean);
+                        cb=gsub(/}/, "}", c_clean);
+                        if (ob > 0) loc_seen_open=1;
+                        loc_depth += ob - cb;
+                        if (loc_seen_open && loc_depth <= 0 && ln > 0) {
+                            if (ln == 1 && loc_add_hdr && !loc_has_h3_inc && lbuf[1] ~ /}[[:space:]]*$/) {
+                                lc=lbuf[1];
+                                sub(/[[:space:]]*}[[:space:]]*$/, " include /etc/nginx/snippets/wordpress-http3-headers.conf; }", lc);
+                                print lc;
+                            } else {
+                                for (k=1; k<=ln; k++) {
+                                    if (k == ln && loc_add_hdr && !loc_has_h3_inc) {
+                                        print "        include /etc/nginx/snippets/wordpress-http3-headers.conf;";
+                                    }
+                                    print lbuf[k];
+                                }
+                            }
+                            loc_active=0; ln=0;
+                        }
+                        continue;
+                    }
+                }
+
                 print line;
-                if (!inserted && line ~ /listen[[:space:]]+[^;#]*443[^;#]*ssl/) {
+                if (!inserted && c_clean ~ /listen[[:space:]]+[^;]*443[^;]*ssl/) {
                     match(line, /^[[:space:]]*/);
                     indent=substr(line, RSTART, RLENGTH);
                     if (!has_http2) print indent "http2 on;";
@@ -5951,6 +6203,9 @@ enable_http3_for_vhost_file() {
                     inserted=1;
                 }
             }
+            if (loc_active && ln > 0) {
+                for (k=1; k<=ln; k++) print lbuf[k];
+            }
         }
         function flush_block() {
             scan_block();
@@ -5960,7 +6215,7 @@ enable_http3_for_vhost_file() {
         {
             line=$0;
             if (!in_server && pending==0) {
-                if (line ~ /^[[:space:]]*server\b/) {
+                if (line ~ /^[[:space:]]*server([[:space:]]|\{|$)/) {
                     pending=1;
                     n=0;
                     buf[++n]=line;
@@ -6031,7 +6286,7 @@ enable_http3_for_all_ssl_vhosts() {
     while IFS= read -r conf; do
         [[ -f "$conf" ]] || continue
         if vhost_has_ssl_listener "$conf"; then
-            ((ssl_candidates++))
+            ((++ssl_candidates))
             cp "$conf" "${conf}.bak.http3" 2>/dev/null || true
             if enable_http3_for_vhost_file "$conf"; then
                 changed+=("$conf")
@@ -6578,48 +6833,113 @@ update_vhost_image_optimization() {
 
 update_vhost_fastcgi_cache() {
     local domain=$1
-    local conf="/etc/nginx/sites-available/${domain}.conf"
-    if [[ ! -f "$conf" ]]; then
+    local -a vhost_files=()
+    local conf=""
+    while IFS= read -r conf; do
+        [[ -n "$conf" && -f "$conf" ]] && vhost_files+=("$conf")
+    done < <(find_vhost_files_for_domain "$domain" 2>/dev/null || true)
+
+    if [[ ${#vhost_files[@]} -eq 0 ]]; then
         log_warn "Nginx vhost not found for $domain"
         return 1
     fi
 
-    local tmp="${conf}.tmp"
-    cp "$conf" "$tmp" 2>/dev/null || return 1
+    local updated_any=0
+    for conf in "${vhost_files[@]}"; do
+        local tmp="${conf}.tmp"
+        cp "$conf" "$tmp" 2>/dev/null || continue
 
-    sed -i \
-        -e 's/fastcgi_cache_bypass \$skip_cache \$skip_cache_method \$skip_cache_uri;/fastcgi_cache_bypass \$skip_cache_request;/' \
-        -e 's/fastcgi_no_cache \$skip_cache \$skip_cache_method \$skip_cache_uri;/fastcgi_no_cache \$skip_cache_request;/' \
-        -e 's/fastcgi_no_cache \$skip_cache_request \$upstream_http_set_cookie;/fastcgi_no_cache \$skip_cache_request;/' \
-        -e 's/add_header X-FastCGI-Cache \$upstream_cache_status;/add_header X-FastCGI-Cache \$upstream_cache_status always;/' \
-        -e 's/fastcgi_cache_key "\$scheme\$purge_method\$host\$request_uri";/fastcgi_cache_key "\$scheme\$host\$request_uri";/' \
-        -e 's/fastcgi_cache_key "\$scheme\$purge_method\$host\$1\$is_args\$args";/fastcgi_cache_key "\$scheme\$host\$1\$is_args\$args";/' \
-        -e 's/fastcgi_cache_purge 1;/fastcgi_cache_purge wordpress_cache "\$scheme\$host\$request_uri";/' \
-        -e '/set \$purge_method GET;/d' \
-        -e '/set \$purge_method \$request_method;/d' \
-        -e '/if (\$request_method = PURGE) { set \$purge_method GET; }/d' \
-        "$tmp" 2>/dev/null || true
+        sed -i \
+            -e 's/fastcgi_cache_bypass \$skip_cache \$skip_cache_method \$skip_cache_uri;/fastcgi_cache_bypass \$skip_cache_request;/' \
+            -e 's/fastcgi_no_cache \$skip_cache \$skip_cache_method \$skip_cache_uri;/fastcgi_no_cache \$skip_cache_request \$skip_cache_set_cookie;/' \
+            -e 's/fastcgi_no_cache \$skip_cache_request \$upstream_http_set_cookie;/fastcgi_no_cache \$skip_cache_request \$skip_cache_set_cookie;/' \
+            -e 's/fastcgi_no_cache \$skip_cache_request;/fastcgi_no_cache \$skip_cache_request \$skip_cache_set_cookie;/' \
+            -e 's/fastcgi_cache_methods GET HEAD;/fastcgi_cache_methods GET;/' \
+            -e 's/add_header X-FastCGI-Cache \$upstream_cache_status;/add_header X-FastCGI-Cache \$upstream_cache_status always;/' \
+            -e 's/fastcgi_cache_key "\$scheme\$purge_method\$host\$request_uri";/fastcgi_cache_key "\$scheme\$host\$request_uri";/' \
+            -e 's/fastcgi_cache_key "\$scheme\$purge_method\$host\$1\$is_args\$args";/fastcgi_cache_key "\$scheme\$host\$1\$is_args\$args";/' \
+            -e 's/fastcgi_cache_purge 1;/fastcgi_cache_purge wordpress_cache "\$scheme\$host\$request_uri";/' \
+            -e '/set \$purge_method GET;/d' \
+            -e '/set \$purge_method \$request_method;/d' \
+            -e '/if (\$request_method = PURGE) { set \$purge_method GET; }/d' \
+            "$tmp" 2>/dev/null || true
 
-    sed -i -E \
-        -e "s|fastcgi_cache_valid 200 301 302 [^;]+;|fastcgi_cache_valid 200 301 302 ${FASTCGI_CACHE_TTL};|" \
-        -e "s|fastcgi_cache_valid 404 [^;]+;|fastcgi_cache_valid 404 ${FASTCGI_CACHE_TTL_404};|" \
-        "$tmp" 2>/dev/null || true
+        sed -i -E \
+            -e "s|fastcgi_cache_valid 200 301 302 [^;]+;|fastcgi_cache_valid 200 301 302 ${FASTCGI_CACHE_TTL};|" \
+            -e "s|fastcgi_cache_valid 404 [^;]+;|fastcgi_cache_valid 404 ${FASTCGI_CACHE_TTL_404};|" \
+            "$tmp" 2>/dev/null || true
 
-    if ! grep -q 'fastcgi_ignore_headers' "$tmp"; then
-        sed -i '/fastcgi_no_cache/a\        fastcgi_ignore_headers Cache-Control Expires Set-Cookie;' "$tmp" 2>/dev/null || true
+        if ! grep -q 'fastcgi_ignore_headers' "$tmp"; then
+            sed -i '/fastcgi_no_cache/a\        fastcgi_ignore_headers Cache-Control Expires Set-Cookie;' "$tmp" 2>/dev/null || true
+        fi
+
+        if ! grep -qE 'fastcgi_cache_methods GET( HEAD)?;' "$tmp"; then
+            sed -i '/fastcgi_cache wordpress_cache;/a\        fastcgi_cache_methods GET;' "$tmp" 2>/dev/null || true
+        fi
+
+        # Ensure security/Vary headers are preserved inside location blocks that declare active add_header
+        local hdr_tmp="${conf}.hdr.tmp"
+        if awk '
+            function strip_comment(s) {
+                sub(/#.*$/, "", s)
+                return s
+            }
+            BEGIN { in_loc=0; depth=0; seen_open=0; has_inc=0; has_add=0; n=0 }
+            {
+                line=$0
+                clean=strip_comment(line)
+                if (!in_loc && clean ~ /^[[:space:]]*location[[:space:]]+/) {
+                    in_loc=1; depth=0; seen_open=0; has_inc=0; has_add=0; n=0
+                }
+                if (in_loc) {
+                    buf[++n]=line
+                    if (clean ~ /wordpress-security-headers\.conf/) has_inc=1
+                    if (clean ~ /add_header[[:space:]]+/) has_add=1
+                    ob=gsub(/{/, "{", clean)
+                    cb=gsub(/}/, "}", clean)
+                    if (ob > 0) seen_open=1
+                    depth += ob - cb
+                    if (seen_open && depth <= 0 && n > 0) {
+                        if (n == 1 && has_add && !has_inc && buf[1] ~ /}[[:space:]]*$/) {
+                            out=buf[1]
+                            sub(/[[:space:]]*}[[:space:]]*$/, " include /etc/nginx/snippets/wordpress-security-headers.conf; }", out)
+                            print out
+                        } else {
+                            for (i=1; i<=n; i++) {
+                                if (i == n && has_add && !has_inc) {
+                                    print "        include /etc/nginx/snippets/wordpress-security-headers.conf;"
+                                }
+                                print buf[i]
+                            }
+                        }
+                        in_loc=0; n=0
+                    }
+                    next
+                }
+                print line
+            }
+            END {
+                if (in_loc && n > 0) {
+                    for (i=1; i<=n; i++) print buf[i]
+                }
+            }
+        ' "$tmp" > "$hdr_tmp" 2>/dev/null && [[ -s "$hdr_tmp" ]]; then
+            mv "$hdr_tmp" "$tmp"
+        else
+            rm -f "$hdr_tmp" 2>/dev/null || true
+        fi
+
+        if cmp -s "$conf" "$tmp"; then
+            rm -f "$tmp"
+        else
+            mv "$tmp" "$conf"
+            ((++updated_any))
+        fi
+    done
+
+    if [[ $updated_any -gt 0 ]]; then
+        log_info "Updated FastCGI cache directives for $domain ($updated_any file(s))"
     fi
-
-    if ! grep -q 'fastcgi_cache_methods GET HEAD;' "$tmp"; then
-        sed -i '/fastcgi_cache wordpress_cache;/a\        fastcgi_cache_methods GET HEAD;' "$tmp" 2>/dev/null || true
-    fi
-
-    if cmp -s "$conf" "$tmp"; then
-        rm -f "$tmp"
-        return 0
-    fi
-
-    mv "$tmp" "$conf"
-    log_info "Updated FastCGI cache directives for $domain"
     return 0
 }
 
@@ -6632,13 +6952,13 @@ upgrade_existing_sites() {
         return 1
     fi
 
+    write_nginx_security_snippet
+    write_microcache_config
     write_nginx_dynamic_module_conf
     if ! validate_nginx_config_or_recover_modules "Nginx configuration is already invalid; aborting upgrade"; then
         return 1
     fi
 
-    write_microcache_config
-    write_nginx_security_snippet
     write_nginx_performance_snippet
     write_nginx_image_optimization_map
     write_nginx_image_optimization_snippet
@@ -6673,6 +6993,87 @@ upgrade_existing_sites() {
         return 0
     fi
     return 1
+}
+
+upgrade_php_version() {
+    local target_ver="${1:-$PHP_TARGET_VERSION}"
+    if [[ ! "$target_ver" =~ ^[0-9]+\.[0-9]+$ ]]; then
+        log_error "Invalid PHP version '$target_ver' (expected e.g. 8.6 or 8.5)"
+        return 1
+    fi
+
+    require_initialized_and_root
+    log_section "Upgrading PHP Runtime to $target_ver"
+    set_log_context "PHP" "UPGRADE-$target_ver"
+
+    local old_php=""
+    PHP_VERSION=""
+    detect_php_version >/dev/null 2>&1 || true
+    old_php="${PHP_VERSION:-}"
+
+    calculate_system_resources >/dev/null 2>&1 || true
+
+    PHP_TARGET_VERSION="$target_ver"
+    PHP_VERSION="$target_ver"
+    phase_php_installation
+
+    local total_sites=0
+    total_sites=$(get_total_sites 2>/dev/null || echo 0)
+    if [[ "$total_sites" -gt 0 ]]; then
+        rebalance_php_pools
+        rm -f "/etc/php/${PHP_VERSION}/fpm/pool.d/www.conf" "/etc/php/${PHP_VERSION}/fpm/pool.d/zzz-bootstrap.conf" 2>/dev/null || true
+        systemctl restart "php${PHP_VERSION}-fpm" || {
+            log_error "Failed to restart php${PHP_VERSION}-fpm after pool migration"
+            return 1
+        }
+
+        local domains=""
+        domains=$(get_registered_domains || true)
+        local -a backups=()
+        local domain=""
+        for domain in $domains; do
+            [[ -z "$domain" ]] && continue
+            local conf=""
+            while IFS= read -r conf; do
+                [[ -n "$conf" && -f "$conf" ]] || continue
+                if grep -qE "unix:/run/php/php[0-9]+\.[0-9]+-" "$conf" 2>/dev/null; then
+                    cp "$conf" "${conf}.bak.phpup" 2>/dev/null || true
+                    backups+=("$conf")
+                    sed -i -E "s|unix:/run/php/php[0-9]+\.[0-9]+-([^;]+\.sock)|unix:/run/php/php${PHP_VERSION}-\1|g" "$conf"
+                fi
+            done < <(find_vhost_files_for_domain "$domain" 2>/dev/null || true)
+        done
+
+        if validate_nginx_config_or_recover_modules "Nginx configuration invalid after PHP socket update; rolling back"; then
+            for conf in "${backups[@]}"; do
+                rm -f "${conf}.bak.phpup" 2>/dev/null || true
+            done
+            systemctl reload nginx >/dev/null 2>&1 || true
+        else
+            for conf in "${backups[@]}"; do
+                [[ -f "${conf}.bak.phpup" ]] && mv "${conf}.bak.phpup" "$conf" 2>/dev/null || true
+            done
+            nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
+            return 1
+        fi
+    fi
+
+    if [[ -f "$INSTALL_RECORD_FILE" ]]; then
+        sed -i -E \
+            -e "s|^PHP: .*|PHP: ${PHP_VERSION}|" \
+            -e "s|^PHP Target: .*|PHP Target: ${PHP_TARGET_VERSION}|" \
+            "$INSTALL_RECORD_FILE" 2>/dev/null || true
+    fi
+
+    if [[ -n "$old_php" && "$old_php" != "$PHP_VERSION" ]]; then
+        systemctl stop "php${old_php}-fpm" >/dev/null 2>&1 || true
+        systemctl disable "php${old_php}-fpm" >/dev/null 2>&1 || true
+        log_info "Stopped legacy php${old_php}-fpm service"
+    fi
+
+    log_success "PHP runtime upgraded to $PHP_VERSION (${total_sites} site pool(s) migrated)"
+    log_audit "PHP_UPGRADED" "from=${old_php:-none} to=$PHP_VERSION sites=$total_sites"
+    return 0
 }
 
 enable_ssl_for_site() {
@@ -6752,6 +7153,81 @@ wp_bulk_start() {
     return 0
 }
 
+purge_fastcgi_microcache_for_domain() {
+    local domain_raw=${1:-}
+    local domain=""
+    domain=$(validate_domain "$domain_raw") || return 1
+
+    local removed=0
+    if [[ -d "$CACHE_DIR" ]]; then
+        local cache_file=""
+        while IFS= read -r -d '' cache_file; do
+            rm -f "$cache_file" 2>/dev/null && ((++removed))
+        done < <(grep -arlZ -E "^KEY: https?(://)?(www\.)?${domain//./\\.}(:[0-9]+)?/" "$CACHE_DIR" 2>/dev/null || true)
+    fi
+
+    curl -sfk -X PURGE "https://127.0.0.1/" -H "Host: $domain" >/dev/null 2>&1 || \
+    curl -sf "http://127.0.0.1/purge/" -H "Host: $domain" >/dev/null 2>&1 || true
+
+    log_info "Purged $removed FastCGI microcache object(s) for $domain"
+    return 0
+}
+
+flush_all_caches_pipeline() {
+    local target=${1:---all}
+    log_section "Multi-Tier Cache Flush"
+    set_log_context "CACHE" "FLUSH"
+
+    require_initialized_and_root
+    detect_php_version || true
+
+    local domains=""
+    if [[ "$target" == "--all" || -z "$target" ]]; then
+        domains=$(get_registered_domains || true)
+    else
+        local domain=""
+        domain=$(validate_domain "$target") || return 1
+        domains="$domain"
+    fi
+
+    if [[ -n "$domains" ]]; then
+        ensure_wp_cli || true
+        local d=""
+        for d in $domains; do
+            local wp_path="$SITES_DIR/$d/public"
+            [[ -f "$wp_path/wp-config.php" ]] || continue
+            if command -v "$WP_CLI_BIN" >/dev/null 2>&1; then
+                run_wp_cli "$wp_path" cache flush >/dev/null 2>&1 || true
+                run_wp_cli "$wp_path" transient delete --all >/dev/null 2>&1 || true
+                run_wp_cli "$wp_path" eval 'if (function_exists("opcache_reset")) { opcache_reset(); }' >/dev/null 2>&1 || true
+            fi
+        done
+    fi
+
+    if [[ "$target" == "--all" || -z "$target" ]]; then
+        flush_redis_object_cache_all_sites || true
+        if [[ -d "$CACHE_DIR" ]]; then
+            find "$CACHE_DIR" -type f -delete 2>/dev/null || true
+            log_success "Nginx FastCGI microcache cleared ($CACHE_DIR)"
+        fi
+    else
+        purge_fastcgi_microcache_for_domain "$domains" || true
+    fi
+
+    if [[ -n "${PHP_VERSION:-}" ]]; then
+        systemctl reload "php${PHP_VERSION}-fpm" >/dev/null 2>&1 || true
+        log_success "PHP ${PHP_VERSION}-FPM reloaded (OPcache recycled)"
+    fi
+
+    if nginx -t >/dev/null 2>&1; then
+        systemctl reload nginx >/dev/null 2>&1 || true
+        log_success "Nginx reloaded"
+    fi
+
+    log_success "Multi-tier cache flush completed"
+    return 0
+}
+
 wp_bulk_finish() {
     local domain_raw=${1:-}
     local domain
@@ -6780,10 +7256,9 @@ wp_bulk_finish() {
         }
     ' >/dev/null 2>&1 || true
 
-    # Trigger a single global cache purge for the domain
-    log_info "Triggering single clean cache purge for $domain..."
-    curl -s -k -X PURGE "https://127.0.0.1/.*" -H "Host: $domain" >/dev/null 2>&1 || \
-    curl -s "http://127.0.0.1/purge/.*" -H "Host: $domain" >/dev/null 2>&1 || true
+    run_wp_cli "$wp_path" cache flush >/dev/null 2>&1 || true
+    log_info "Purging FastCGI microcache for $domain..."
+    purge_fastcgi_microcache_for_domain "$domain" || true
 
     log_success "Bulk operations completed and cache refreshed for $domain"
     return 0
@@ -6877,29 +7352,12 @@ create_site() {
     calculate_system_resources >/dev/null 2>&1
     detect_mysql_socket >/dev/null 2>&1 || true
     
-    if [[ -z "$REDIS_PASSWORD" ]]; then
-        if [[ -f "$CREDENTIALS_DIR/redis-credentials.txt.enc" ]]; then
-            decrypt_credentials "$CREDENTIALS_DIR/redis-credentials.txt.enc" || {
-                log_error "Failed to decrypt Redis credentials"
-                return 1
-            }
-            REDIS_PASSWORD=$(grep "^Password:" "$CREDENTIALS_DIR/redis-credentials.txt" | cut -d: -f2- | xargs)
-            shred -u -n 3 "$CREDENTIALS_DIR/redis-credentials.txt" 2>/dev/null
-        fi
+    # Load Redis password if not in memory
+    if ! load_redis_password; then
+        log_error "Failed to load Redis credentials"
+        return 1
     fi
     [[ -z "$PHP_VERSION" ]] && calculate_system_resources >/dev/null 2>&1
-    
-    # Load Redis password if not in memory
-    if [[ -z "$REDIS_PASSWORD" ]]; then
-        if [[ -f "$CREDENTIALS_DIR/redis-credentials.txt.enc" ]]; then
-            decrypt_credentials "$CREDENTIALS_DIR/redis-credentials.txt.enc" || {
-                log_error "Failed to decrypt Redis credentials"
-                return 1
-            }
-            REDIS_PASSWORD=$(grep "^Password:" "$CREDENTIALS_DIR/redis-credentials.txt" | cut -d: -f2- | xargs)
-            shred -u -n 3 "$CREDENTIALS_DIR/redis-credentials.txt" 2>/dev/null
-        fi
-    fi
     
     # Check if domain already exists
     if jq -e ".domains[\"$domain\"]" "$REGISTRY_FILE" >/dev/null 2>&1; then
@@ -6953,9 +7411,10 @@ create_site() {
     touch "$site_dir/.dazestack-wp-site" 2>/dev/null || true
     push_rollback "safe_cleanup '$site_dir'"
     
-    # Set ownership and permissions
+    # Set ownership and safe directory/file permissions (0755 dirs, 0644 files)
     chown -R www-data:www-data "$site_dir"
-    chmod -R 755 "$site_dir"
+    find "$site_dir" -type d -exec chmod 755 {} +
+    find "$site_dir" -type f -exec chmod 644 {} +
     chmod 1733 "$site_tmp"  # Sticky bit for tmp
     
     # Create PHP-FPM pool
@@ -7085,6 +7544,8 @@ create_site() {
     fi
     
     chown -R www-data:www-data "$site_dir"
+    find "$site_dir/public" -type d -exec chmod 755 {} + 2>/dev/null || true
+    find "$site_dir/public" -type f -exec chmod 644 {} + 2>/dev/null || true
     chmod 640 "$wp_path/wp-config.php" 2>/dev/null || true
     
     # Create Nginx vhost with secure defaults
@@ -7145,14 +7606,32 @@ server {
     # Rate limiting
     limit_req zone=wp_general burst=20 nodelay;
 
-    # Block access to sensitive files
+    # Block access to sensitive files and common exploit/scanner probes
     location ~ /\. {
         deny all;
         access_log off;
         log_not_found off;
     }
 
-    location ~* /(wp-config\.php|readme\.html|license\.txt|wp-config-sample\.php) {
+    location ~* /(wp-config\.php(\..*|\.bak|\.old|\.save|\.swp)?|readme\.html|license\.txt|wp-config-sample\.php) {
+        deny all;
+        access_log off;
+        log_not_found off;
+    }
+
+    location ~* ^/(wp-content/debug\.log|wp-includes/wlwmanifest\.xml) {
+        deny all;
+        access_log off;
+        log_not_found off;
+    }
+
+    location ~* ^/(phpmyadmin|pma|adminer|dbadmin)(/|$) {
+        deny all;
+        access_log off;
+        log_not_found off;
+    }
+
+    location ~* /(alfa|shell|wso|c99|b374k|eval-stdin)\.php$ {
         deny all;
         access_log off;
         log_not_found off;
@@ -7167,6 +7646,7 @@ server {
 
     # Rate limit wp-login
     location = /wp-login.php {
+        include /etc/nginx/snippets/wordpress-security-headers.conf;
         limit_req zone=wp_login burst=2 nodelay;
         fastcgi_pass unix:$php_socket;
         include fastcgi_params;
@@ -7193,24 +7673,26 @@ server {
         
         # FastCGI cache
         fastcgi_cache wordpress_cache;
-        fastcgi_cache_methods GET HEAD;
+        fastcgi_cache_methods GET;
         fastcgi_cache_bypass \$skip_cache_request;
-        fastcgi_no_cache \$skip_cache_request;
+        fastcgi_no_cache \$skip_cache_request \$skip_cache_set_cookie;
         fastcgi_ignore_headers Cache-Control Expires Set-Cookie;
         fastcgi_cache_valid 200 301 302 $FASTCGI_CACHE_TTL;
         fastcgi_cache_valid 404 $FASTCGI_CACHE_TTL_404;
+        include /etc/nginx/snippets/wordpress-security-headers.conf;
         add_header X-FastCGI-Cache \$upstream_cache_status always;
     }
 
     # Static files caching
     location ~* \.(gif|ico|css|js|svg|woff|woff2|ttf|eot|webp|avif)$ {
+        include /etc/nginx/snippets/wordpress-security-headers.conf;
         expires 365d;
         add_header Cache-Control "public, immutable";
         access_log off;
     }
 
-    # Block access to uploads PHP files
-    location ~* /(uploads|files)/.*\.php$ {
+    # Block access to PHP files inside writable/upload/cache/backup directories
+    location ~* /(uploads|files|wp-content/cache|wp-content/backups[^/]*)/.*\.php$ {
         deny all;
     }
 $purge_block
@@ -7382,7 +7864,7 @@ delete_site() {
                 -in "$backup_file" \
                 -out "${backup_file}.enc" \
                 -pass file:"$BACKUP_KEY_FILE" 2>/dev/null && {
-                shred -u -n 3 "$backup_file"
+                shred -u -n 3 "$backup_file" 2>/dev/null || rm -f "$backup_file"
                 chmod 400 "${backup_file}.enc"
                 log_success "Final backup created (encrypted): ${backup_file}.enc"
             }
@@ -7516,7 +7998,7 @@ show_credentials() {
     echo ""
     
     # Auto-delete plaintext after 60 seconds
-    (sleep 60 && shred -u -n 3 "$CREDENTIALS_DIR/${domain}-credentials.txt" 2>/dev/null) &
+    (sleep 60 && { shred -u -n 3 "$CREDENTIALS_DIR/${domain}-credentials.txt" 2>/dev/null || rm -f "$CREDENTIALS_DIR/${domain}-credentials.txt" 2>/dev/null || true; }) &
     
     log_audit "CREDENTIALS_VIEWED" "domain=$domain"
 }
@@ -7561,9 +8043,11 @@ COMMANDS:
   cdn-disable <domain>        Disable CDN rewrite for a site
   cdn-status <domain>         Show CDN status for a site
   flush-object-cache          Flush Redis object cache for all sites
+  flush-cache [domain|--all]  Multi-tier purge (Redis, transients, PHP-FPM/OPcache, Nginx microcache)
   optimize-images <domain|--all>
                               Generate AVIF/WebP variants for images
   upgrade-sites               Apply new feature snippets to existing sites
+  upgrade-php [version]       Upgrade PHP runtime, FPM pools & vhost sockets (default: 8.6)
   nginx-source-build <version>
                               Build Nginx from source (pins version, HTTP/3/Zstd/Brotli)
                               Env: NGINX_QUIC_OPENSSL_VENDOR=official|quictls NGINX_QUIC_OPENSSL_REF=latest-stable|<tag>
@@ -7577,6 +8061,7 @@ COMMANDS:
   protocol-enforce [domain|--all]
                               Enforce HTTP/2 + HTTP/3/QUIC directives for one/all SSL vhosts
   remove-old-backups [days]   Remove backups older than N days (default: auto)
+                              (alias: purge-old-backups)
   compression-status          Show gzip/brotli/zstd enablement and levels
   compression-optimize [auto|balanced|aggressive|low-cpu]
                               Optimize compression levels and reload Nginx
@@ -7599,6 +8084,7 @@ COMMANDS:
   factory-reset [--force]     Remove stack, data, and configs (DANGEROUS)
   refresh-installation [--force]  Reinstall stack and reset to defaults
   list-features               Show full feature list
+  install|setup|full-install  Run full stack installation (non-interactive alias)
   help                        Show this help message
 
 EXAMPLES:
@@ -7716,7 +8202,7 @@ TUNABLES (env):
   - ENABLE_TLS_EARLY_DATA=true|false    # TLS 1.3 0-RTT (use with care)
   - ENABLE_VISIBILITY_ENDPOINTS=true|false
   - VISIBILITY_PORT=8080
-  - FASTCGI_CACHE_TTL=60s|120s
+  - FASTCGI_CACHE_TTL=10m|60s|120s
   - FASTCGI_SKIP_QUERY_STRING=true|false
   - FASTCGI_CACHE_BYPASS_AUTHORIZATION=true|false
   - GZIP_COMP_LEVEL=1..9
@@ -7743,7 +8229,7 @@ Full Feature List:
   - Per-site PHP-FPM pools with dynamic scaling and rebalancing
   - Redis object caching enabled by default (redis-cache)
   - Optional Nginx Helper integration + local purge endpoints (/purge/ + PURGE)
-  - Redis DB 0 reserved for system use (domains use DB 1-15)
+  - Redis DB 0 reserved for shared prefix fallback (domains use DB 1-63 by default, scalable via REDIS_MAX_DBS)
   - Nginx FastCGI microcache (full page caching)
   - HTTP/2 + HTTP/3 when compiled (auto-detect when supported)
   - OpenSSL QUIC source selection (official/quictls) for HTTP/3 builds
@@ -8015,8 +8501,8 @@ load_redis_password() {
     fi
     if [[ -f "$CREDENTIALS_DIR/redis-credentials.txt.enc" ]]; then
         decrypt_credentials "$CREDENTIALS_DIR/redis-credentials.txt.enc" >/dev/null 2>&1 || true
-        REDIS_PASSWORD=$(grep "^Password:" "$CREDENTIALS_DIR/redis-credentials.txt" | cut -d: -f2- | xargs)
-        shred -u -n 3 "$CREDENTIALS_DIR/redis-credentials.txt" 2>/dev/null || true
+        REDIS_PASSWORD=$(grep "^Password:" "$CREDENTIALS_DIR/redis-credentials.txt" | cut -d: -f2- | xargs || true)
+        shred -u -n 3 "$CREDENTIALS_DIR/redis-credentials.txt" 2>/dev/null || rm -f "$CREDENTIALS_DIR/redis-credentials.txt" 2>/dev/null || true
     fi
     [[ -n "$REDIS_PASSWORD" ]]
 }
@@ -8205,12 +8691,14 @@ show_compression_status() {
     local brotli_module="unknown"
     local zstd_module="unknown"
     if command -v nginx &>/dev/null; then
-        if nginx -V 2>&1 | grep -qi "brotli" || nginx_module_enabled "brotli"; then
+        local nginx_v_mods=""
+        nginx_v_mods=$(nginx -V 2>&1 || true)
+        if grep -qi "brotli" <<< "$nginx_v_mods" || nginx_module_enabled "brotli"; then
             brotli_module="yes"
         else
             brotli_module="no"
         fi
-        if nginx -V 2>&1 | grep -qi "zstd" || nginx_module_enabled "zstd"; then
+        if grep -qi "zstd" <<< "$nginx_v_mods" || nginx_module_enabled "zstd"; then
             zstd_module="yes"
         else
             zstd_module="no"
@@ -8281,11 +8769,13 @@ resolve_site_probe_url() {
     return 1
 }
 
-probe_fastcgi_cache_header() {
+probe_fastcgi_cache_tuple() {
     local url=$1
     local cookie=${2:-}
     local output=""
     local header=""
+    local http_code="000"
+    local body_bytes="0"
     local host=""
     local alt_host=""
 
@@ -8296,21 +8786,20 @@ probe_fastcgi_cache_header() {
         alt_host="www.$host"
     fi
 
+    # Probe with GET (not HEAD) to verify actual HTML delivery and detect 0-byte truncation.
+    local -a curl_args=(
+        -ksS -L -D - -o /dev/null --max-time 15
+        -w $'\n__DS_CODE__:%{http_code}\n__DS_BYTES__:%{size_download}\n'
+        --resolve "${host}:443:127.0.0.1"
+        --resolve "${host}:80:127.0.0.1"
+        --resolve "${alt_host}:443:127.0.0.1"
+        --resolve "${alt_host}:80:127.0.0.1"
+    )
     if [[ -n "$cookie" ]]; then
-        output=$(curl -ksSI -L --max-time 15 \
-            --resolve "${host}:443:127.0.0.1" \
-            --resolve "${host}:80:127.0.0.1" \
-            --resolve "${alt_host}:443:127.0.0.1" \
-            --resolve "${alt_host}:80:127.0.0.1" \
-            -H "Cookie: $cookie" "$url" 2>/dev/null || true)
-    else
-        output=$(curl -ksSI -L --max-time 15 \
-            --resolve "${host}:443:127.0.0.1" \
-            --resolve "${host}:80:127.0.0.1" \
-            --resolve "${alt_host}:443:127.0.0.1" \
-            --resolve "${alt_host}:80:127.0.0.1" \
-            "$url" 2>/dev/null || true)
+        curl_args+=(-H "Cookie: $cookie")
     fi
+
+    output=$(curl "${curl_args[@]}" "$url" 2>/dev/null || true)
 
     header=$(echo "$output" | tr -d '\r' | awk -F': ' '
         tolower($1) == "x-fastcgi-cache" {
@@ -8326,8 +8815,19 @@ probe_fastcgi_cache_header() {
             }
         }
     ')
+    http_code=$(echo "$output" | awk -F: '/^__DS_CODE__:/ {v=$2} END {print (v==""?"000":v)}')
+    body_bytes=$(echo "$output" | awk -F: '/^__DS_BYTES__:/ {v=$2} END {print (v==""?"0":v)}')
+    body_bytes="${body_bytes%%.*}"
     [[ -z "$header" ]] && header="NONE"
-    echo "$header"
+    [[ "$http_code" =~ ^[0-9]+$ ]] || http_code="000"
+    [[ "$body_bytes" =~ ^[0-9]+$ ]] || body_bytes="0"
+    echo "${header}|${http_code}|${body_bytes}"
+}
+
+probe_fastcgi_cache_header() {
+    local tuple
+    tuple=$(probe_fastcgi_cache_tuple "${1:-}" "${2:-}")
+    echo "${tuple%%|*}"
 }
 
 is_fastcgi_cache_active_status() {
@@ -8351,16 +8851,15 @@ cache_status_for_site() {
     local has_bypass="no"
     local has_no_cache="no"
     local base_url=""
-    local probe1="NONE"
-    local probe2="NONE"
-    local probe3="NONE"
+    local probe1="NONE" probe2="NONE" probe3="NONE"
+    local code3="000" bytes3="0"
     local health="WARN"
 
     if [[ -f "$conf" ]]; then
         grep -q 'fastcgi_cache wordpress_cache;' "$conf" 2>/dev/null && has_cache="yes"
-        grep -q 'fastcgi_cache_methods GET HEAD;' "$conf" 2>/dev/null && has_methods="yes"
+        grep -qE 'fastcgi_cache_methods GET( HEAD)?;' "$conf" 2>/dev/null && has_methods="yes"
         grep -q 'fastcgi_cache_bypass \$skip_cache_request;' "$conf" 2>/dev/null && has_bypass="yes"
-        grep -qE 'fastcgi_no_cache \$skip_cache_request( \$upstream_http_set_cookie)?;' "$conf" 2>/dev/null && has_no_cache="yes"
+        grep -qE 'fastcgi_no_cache \$skip_cache_request( \$upstream_http_set_cookie| \$skip_cache_set_cookie)?;' "$conf" 2>/dev/null && has_no_cache="yes"
     fi
 
     base_url=$(resolve_site_probe_url "$domain" 2>/dev/null || true)
@@ -8369,10 +8868,14 @@ cache_status_for_site() {
         sleep 1
         probe2=$(probe_fastcgi_cache_header "$base_url")
         sleep 1
-        probe3=$(probe_fastcgi_cache_header "$base_url")
+        local tuple3=""
+        tuple3=$(probe_fastcgi_cache_tuple "$base_url")
+        IFS='|' read -r probe3 code3 bytes3 <<< "$tuple3"
     fi
 
-    if is_fastcgi_cache_active_status "$probe2" || is_fastcgi_cache_active_status "$probe3"; then
+    if [[ "$code3" == "200" && "$bytes3" -lt 64 ]]; then
+        health="EMPTY_BODY"
+    elif is_fastcgi_cache_active_status "$probe2" || is_fastcgi_cache_active_status "$probe3"; then
         health="OK"
     elif [[ "$probe1" == "BYPASS" && "$probe2" == "BYPASS" ]]; then
         health="BYPASS"
@@ -8386,7 +8889,7 @@ cache_status_for_site() {
     echo "  Vhost cache directives: cache=$has_cache methods=$has_methods bypass=$has_bypass no_cache=$has_no_cache"
     if [[ -n "$base_url" ]]; then
         echo "  Probe URL: $base_url"
-        echo "  FastCGI cache probe: #1=$probe1 #2=$probe2 #3=$probe3"
+        echo "  FastCGI cache probe: #1=$probe1 #2=$probe2 #3=$probe3 (http=$code3 bytes=$bytes3)"
     else
         echo "  Probe URL: unreachable"
         echo "  FastCGI cache probe: skipped"
@@ -8466,7 +8969,9 @@ cache_deep_check_site() {
 
     anonymous1=$(probe_fastcgi_cache_header "$base_url")
     sleep 1
-    anonymous2=$(probe_fastcgi_cache_header "$base_url")
+    local anon_tuple2="" anon_code2="000" anon_bytes2="0"
+    anon_tuple2=$(probe_fastcgi_cache_tuple "$base_url")
+    IFS='|' read -r anonymous2 anon_code2 anon_bytes2 <<< "$anon_tuple2"
     query_probe=$(probe_fastcgi_cache_header "${base_url}?dazestack_cache_probe=1")
     cookie_probe=$(probe_fastcgi_cache_header "$base_url" "wordpress_logged_in=1; wordpress_sec=1; wp_woocommerce_session_=1; woocommerce_items_in_cart=1; woocommerce_cart_hash=1")
 
@@ -8486,7 +8991,9 @@ cache_deep_check_site() {
 
     [[ "$cookie_probe" == "BYPASS" ]] || cookie_ok="false"
 
-    if [[ "$anonymous_ok" != "true" ]]; then
+    if [[ "$anon_code2" == "200" && "$anon_bytes2" -lt 64 ]]; then
+        health="WARN_EMPTY_BODY"
+    elif [[ "$anonymous_ok" != "true" ]]; then
         health="WARN_ANON"
     elif [[ "$query_ok" != "true" ]]; then
         health="WARN_QUERY"
@@ -8496,7 +9003,7 @@ cache_deep_check_site() {
 
     echo "Domain: $domain"
     echo "  Probe URL: $base_url"
-    echo "  Anonymous: #1=$anonymous1 #2=$anonymous2"
+    echo "  Anonymous: #1=$anonymous1 #2=$anonymous2 (http=$anon_code2 bytes=$anon_bytes2)"
     echo "  Query-string request: $query_probe (expected $query_expected)"
     echo "  Logged-in cookie request: $cookie_probe (expected BYPASS)"
     echo "  Deep-check health: $health"
@@ -8684,6 +9191,9 @@ optimize_compression_profile() {
     GZIP_COMP_LEVEL="$gzip_level"
     BROTLI_COMP_LEVEL="$brotli_level"
     ZSTD_COMP_LEVEL="$zstd_level"
+    _ENV_SET_GZIP_COMP_LEVEL="true"
+    _ENV_SET_BROTLI_COMP_LEVEL="true"
+    _ENV_SET_ZSTD_COMP_LEVEL="true"
 
     log_info "Applying compression profile '$profile' (cpu_cores=$cpu_cores, gzip=$gzip_level, brotli=$brotli_level, zstd=$zstd_level)"
     write_nginx_performance_snippet
@@ -8706,6 +9216,7 @@ enable_origin_brotli() {
         return 1
     fi
     ENABLE_DYNAMIC_BROTLI="true"
+    _ENV_SET_DYNAMIC_BROTLI="true"
     write_nginx_performance_snippet
     if ! validate_nginx_config_or_recover_modules "Nginx configuration invalid after enabling dynamic Brotli"; then
         return 1
@@ -8721,6 +9232,7 @@ disable_origin_brotli() {
     log_section "Disable Dynamic Origin Brotli"
     set_log_context "COMPRESSION" "BROTLI-OFF"
     ENABLE_DYNAMIC_BROTLI="false"
+    _ENV_SET_DYNAMIC_BROTLI="true"
     write_nginx_performance_snippet
     if ! validate_nginx_config_or_recover_modules "Nginx configuration invalid after disabling dynamic Brotli"; then
         return 1
@@ -8741,6 +9253,7 @@ enable_origin_zstd() {
         return 1
     fi
     ENABLE_DYNAMIC_ZSTD="true"
+    _ENV_SET_DYNAMIC_ZSTD="true"
     write_nginx_performance_snippet
     if ! validate_nginx_config_or_recover_modules "Nginx configuration invalid after enabling dynamic Zstandard"; then
         return 1
@@ -8756,6 +9269,7 @@ disable_origin_zstd() {
     log_section "Disable Dynamic Origin Zstandard"
     set_log_context "COMPRESSION" "ZSTD-OFF"
     ENABLE_DYNAMIC_ZSTD="false"
+    _ENV_SET_DYNAMIC_ZSTD="true"
     write_nginx_performance_snippet
     if ! validate_nginx_config_or_recover_modules "Nginx configuration invalid after disabling dynamic Zstandard"; then
         return 1
@@ -8904,6 +9418,8 @@ remove_all_web_roots() {
 remove_apt_sources() {
     rm -f /etc/apt/sources.list.d/ondrej-php*.list 2>/dev/null || true
     rm -f /etc/apt/sources.list.d/ondrej-php*.sources 2>/dev/null || true
+    rm -f /etc/apt/sources.list.d/dazestack-php-sury*.sources 2>/dev/null || true
+    rm -f /etc/apt/sources.list.d/php.list /etc/apt/sources.list.d/php.sources 2>/dev/null || true
     rm -f /etc/apt/sources.list.d/ondrej-nginx*.list 2>/dev/null || true
     rm -f /etc/apt/sources.list.d/ondrej-nginx*.sources 2>/dev/null || true
     rm -f /etc/apt/sources.list.d/ondrej-ubuntu-nginx*.list 2>/dev/null || true
@@ -8918,12 +9434,16 @@ reset_stack_files() {
     purge_orphan_sites
 
     rm -f /etc/nginx/snippets/wordpress-security.conf 2>/dev/null || true
+    rm -f /etc/nginx/snippets/wordpress-security-headers.conf 2>/dev/null || true
+    rm -f /etc/nginx/snippets/wordpress-http3-headers.conf 2>/dev/null || true
     rm -f /etc/nginx/snippets/wordpress-performance.conf 2>/dev/null || true
     rm -f /etc/nginx/snippets/wordpress-http3.conf 2>/dev/null || true
     rm -f /etc/nginx/snippets/wordpress-images.conf 2>/dev/null || true
     rm -f /etc/nginx/conf.d/00-rate-limits.conf 2>/dev/null || true
     rm -f /etc/nginx/conf.d/05-image-optimization.conf 2>/dev/null || true
     rm -f /etc/nginx/conf.d/10-cache-zones.conf 2>/dev/null || true
+    rm -f /etc/nginx/conf.d/90-dazestack-visibility.conf 2>/dev/null || true
+    rm -f /etc/tmpfiles.d/nginx-cache.conf 2>/dev/null || true
     rm -f "$CLOUDFLARE_CONF" 2>/dev/null || true
     rm -f "$LOGROTATE_CONFIG" 2>/dev/null || true
     rm -f /etc/sysctl.d/99-wp-performance.conf 2>/dev/null || true
@@ -9061,6 +9581,10 @@ show_menu() {
     echo -e "${YELLOW}22${NC}) Cache status (HIT/MISS per site)"
     echo -e "${YELLOW}23${NC}) Deep cache diagnostics"
     echo -e "${YELLOW}24${NC}) Optimize compression profile"
+    echo -e "${YELLOW}25${NC}) Upgrade PHP runtime (e.g. 8.6 / 8.5)"
+    echo -e "${YELLOW}26${NC}) Flush all caches (WP + Redis + Nginx + OPcache)"
+    echo -e "${YELLOW}27${NC}) Cache purge module readiness check"
+    echo -e "${YELLOW}28${NC}) Bulk WP-CLI ingestion mode (pause/resume purges)"
     echo -e "${YELLOW}0${NC}) Exit"
     echo ""
 }
@@ -9207,6 +9731,41 @@ menu_optimize_images() {
 
 menu_upgrade_existing_sites() {
     upgrade_existing_sites || true
+}
+
+menu_upgrade_php() {
+    require_initialized || return 1
+    check_root
+    local target_ver=""
+    target_ver=$(prompt_input "Target PHP version" "$PHP_TARGET_VERSION") || {
+        log_warn "PHP version is required"
+        return 1
+    }
+    upgrade_php_version "$target_ver" || true
+}
+
+menu_flush_all_caches() {
+    menu_run_for_site_or_all flush_all_caches_pipeline "Flush all cache tiers for ALL sites-"
+}
+
+menu_wp_bulk_toggle() {
+    require_initialized || return 1
+    check_root
+    local domain=""
+    local action=""
+    domain=$(prompt_input "Domain") || {
+        log_warn "Domain is required"
+        return 1
+    }
+    action=$(prompt_input "Bulk mode action (start/finish)" "start") || {
+        log_warn "Action is required"
+        return 1
+    }
+    case "$action" in
+        start) wp_bulk_start "$domain" || true ;;
+        finish) wp_bulk_finish "$domain" || true ;;
+        *) log_warn "Unknown bulk mode action: $action (expected start or finish)" ;;
+    esac
 }
 
 menu_run_for_site_or_all() {
@@ -9449,6 +10008,10 @@ menu_loop() {
             22) menu_cache_status || true ;;
             23) menu_cache_deep_check || true ;;
             24) menu_compression_optimize || true ;;
+            25) menu_upgrade_php || true ;;
+            26) menu_flush_all_caches || true ;;
+            27) check_root && cache_purge_check || true ;;
+            28) menu_wp_bulk_toggle || true ;;
             0|q|Q|exit) break ;;
             *) log_warn "Invalid selection" ;;
         esac
@@ -9621,6 +10184,12 @@ main() {
             flush_redis_object_cache_all_sites
             ;;
 
+        flush-cache)
+            if ! flush_all_caches_pipeline "${2:---all}"; then
+                exit 1
+            fi
+            ;;
+
         optimize-images)
             require_initialized_and_root
             optimize_images_runner "${2:-}"
@@ -9632,6 +10201,12 @@ main() {
                 exit 1
             }
             upgrade_existing_sites
+            ;;
+
+        upgrade-php)
+            if ! upgrade_php_version "${2:-$PHP_TARGET_VERSION}"; then
+                exit 1
+            fi
             ;;
 
         nginx-source-build)

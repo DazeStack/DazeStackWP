@@ -1,7 +1,7 @@
 # DazeStack WP - Current Audit Report
 
-Audit date: September 6, 2026
-Script line: `v0.1.1 (Core)` + live production hardening
+Audit date: December 7, 2026
+Script line: `v0.1.2 (Core)` + cross-project production hardening
 Scope: `dazestack-wp.sh` behavior, functionality, and operational docs currently in this repository
 
 ## Executive Summary
@@ -18,7 +18,18 @@ Current posture:
 
 Recommended status: **Production-ready** for high-traffic WordPress & WooCommerce deployments on Ubuntu 24.04 / 26.04 LTS.
 
-## What Changed Recently (v0.1.1 Hardening & Production Verification)
+## What Changed Recently (v0.1.2 Hardening & Cross-Project Optimizations)
+
+- **PHP 8.6 Default & In-Place `upgrade-php` Migration**: Upgraded default `PHP_TARGET_VERSION` to `8.6` via `packages.sury.org/php/` (DEB822, supporting both Ubuntu 24.04 `noble` and Ubuntu 26.04 `resolute`, since Launchpad `ppa:ondrej/php` does not publish PHP 8.6 for `resolute`), preserved native `8.5` fallback, configured `update-alternatives`, and added `upgrade-php [version]` for zero-manual-intervention pool & Nginx socket upgrades.
+
+- **Nginx Security, `Vary`, and HTTP/3 `Alt-Svc` Inheritance Fix**: Split security headers + `Vary: Accept-Encoding` into `/etc/nginx/snippets/wordpress-security-headers.conf` and HTTP/3 `Alt-Svc` into `/etc/nginx/snippets/wordpress-http3-headers.conf`, injecting them across multi-line and single-line `location` blocks (and all matching domain vhosts via `find_vhost_files_for_domain()`) so child `add_header` directives never strip parent HSTS, security headers, or HTTP/3 advertisements.
+- **FastCGI Cache `Set-Cookie`, `HEAD`, & Binary Purge Safety**: Added `$skip_cache_set_cookie` map on `$upstream_http_set_cookie` for WordPress auth/session/WooCommerce/PHPSESSID cookies, restricted `fastcgi_cache_methods` to `GET` only, and switched `purge_fastcgi_microcache_for_domain()` to `grep -arlZ` with optional port matching.
+- **Empty-Body (`< 64` Bytes) Cache Probe Detection**: Upgraded `cache-status` and `cache-deep-check` from `HEAD` to `GET` with HTTP status + byte-size verification (`EMPTY_BODY` / `WARN_EMPTY_BODY`).
+- **Multi-Tier Cache Purge (`flush-cache [domain|--all]`)**: Unified Redis object cache flush, transients, PHP-FPM/OPcache reload, surgical per-domain (or global) FastCGI microcache removal, and Nginx reload; wired per-domain FastCGI purge into `wp-bulk-finish`.
+- **Expanded Nginx Vhost Probe Shield & Safe File Permissions**: Blocked `wp-content/debug.log`, `wp-config.php.*` backups, `wlwmanifest.xml`, webshell/DB-admin probes, and PHP execution in `wp-content/cache/` & `backups*`; separated `create_site()` permissions to `0755` directories / `0644` files.
+- **Bash `set -Eeuo pipefail`, SIGPIPE, & Config State Fixes**: Fixed `((++ssl_candidates))` in `enable_http3_for_all_ssl_vhosts()`, eliminated 17 `| grep -q` SIGPIPE hazards under `pipefail`, fixed portable POSIX/BSD/GNU `awk` server matching + single-line/comment handling, preserved on-disk dynamic Brotli/Zstd toggles & levels across `auto-tune`, resolved `NGINX_SOURCE_VERSION` prior to saving `nginx-build.json`, gated `phase_health_check()` module checks on `NGINX_BUILD_*_REQUIRED`, switched Cloudflare IP temp files to `mktemp`, and added interactive menu options `25–28`.
+
+## What Changed Previously (v0.1.1 Hardening & Production Verification)
 
 - **Ubuntu 26 Native-First Architecture**: Bypasses `ppa:ondrej/php` and third-party Redis repositories on Ubuntu 26+ (`VERSION_ID >= 26`) to consume canonical native PHP 8.5 and Redis 8.x packages, eliminating APT exit 100 crashes.
 - **PHP 8.5 OPcache Virtualization**: Resolved false-positive checks for `php8.5-opcache` by checking runtime core availability via `php -m`.
@@ -110,6 +121,7 @@ Use `CHANGELOG.md` as the canonical version timeline.
 - `0.0.1`: first stable documented release line
 - `0.1.0 (2026-09-04)`: Ubuntu 26.04/24.04 LTS certified, multi-gigabit kernel stack, OpenSSL 3.4+, Post-Quantum TLS 1.3, Systemd overrides, MariaDB 11.4 LTS, Redis LTS with Unix socket
 - `0.1.1 (2026-09-06)`: Live production hardening, FastCGI CDN compression fix, `fastcgi_ignore_headers`, persistent `tmpfiles.d` microcache, 4MB RAM FastCGI buffers, 10m TTL, and WP-CLI bulk purge protection
+- `0.1.2 (2026-12-07)`: Security header inheritance fix, `$skip_cache_set_cookie` + `GET`-only FastCGI caching, `< 64`-byte empty-body probe guard, `flush-cache` multi-tier purge, expanded probe shield, and `set -Eeuo pipefail` hardening
 
 ## Final Assessment
 

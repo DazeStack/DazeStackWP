@@ -7,11 +7,15 @@ Ubuntu 24.04 LTS or newer.
 The project is designed for production use on supported Ubuntu versions, but you should still test in staging and follow your own rollout controls.
 
 ## 3) What PHP version is used?
-Default target is `PHP 8.5` via `ppa:ondrej/php`.
+Default target is `PHP 8.6` via Ondřej Surý's `packages.sury.org/php/` repository (supporting both Ubuntu 24.04 `noble` and Ubuntu 26.04 `resolute`). On PHP 8.5+, OPcache is built directly into core.
 
-Override example:
+Override example (or use Ubuntu 26.04 native PHP 8.5):
 ```bash
-PHP_TARGET_VERSION=8.4 sudo bash dazestack-wp.sh
+PHP_TARGET_VERSION=8.5 sudo bash dazestack-wp.sh
+```
+Upgrade an existing DazeStack WP server in-place:
+```bash
+sudo bash dazestack-wp.sh upgrade-php 8.6
 ```
 
 ## 4) How many sites can I host by default?

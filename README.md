@@ -5,13 +5,13 @@
 </p>
 
 <p align="center">
-  <img alt="Release" src="https://img.shields.io/badge/release-v0.1.0-blue?style=for-the-badge">
+  <img alt="Release" src="https://img.shields.io/badge/release-v0.1.2-blue?style=for-the-badge">
   <img alt="Ubuntu" src="https://img.shields.io/badge/ubuntu-24.04%20%7C%2026.04%20LTS-E95420?style=for-the-badge">
   <img alt="Nginx" src="https://img.shields.io/badge/nginx-HTTP%2F3%20QUIC-009639?style=for-the-badge&logo=nginx&logoColor=white">
   <img alt="Post Quantum TLS" src="https://img.shields.io/badge/TLS%201.3-Post--Quantum%20(ML--KEM)-0f766e?style=for-the-badge">
   <img alt="MariaDB" src="https://img.shields.io/badge/mariadb-11.4%20LTS-C0765A?style=for-the-badge&logo=mariadb&logoColor=white">
   <img alt="Redis" src="https://img.shields.io/badge/redis-Unix%20Socket%20LTS-dc2626?style=for-the-badge&logo=redis&logoColor=white">
-  <img alt="PHP" src="https://img.shields.io/badge/php-8.4%20%7C%208.5%20JIT-777BB4?style=for-the-badge&logo=php&logoColor=white">
+  <img alt="PHP" src="https://img.shields.io/badge/php-8.5%20%7C%208.6%20JIT-777BB4?style=for-the-badge&logo=php&logoColor=white">
   <img alt="License" src="https://img.shields.io/badge/license-AGPLv3%20%2B%20Commercial-black?style=for-the-badge">
 </p>
 
@@ -183,8 +183,9 @@ DazeStack WP ships with multiple performance modules enabled and wired together 
 | Nginx request path | Native HTTP/3 QUIC (quic_gso, quic_retry), FastCGI microcache zone, cache lock, stale serving |
 | Cache safety | Bypass maps for cookies, auth headers, request method, query args, cache-control/pragma |
 | Object cache | High-throughput Unix domain socket (`/run/redis/redis-server.sock`), per-site DB allocation (DB 1-63, DB 0 fallback) |
-| Compression | Cascading pipeline: Zstandard (primary) -> Brotli (secondary) -> Gzip (fallback) |
-| Runtime sizing | Auto-calculated worker/process sizing + OPcache JIT tracing engine (64MB) for PHP 8.4/8.5 |
+| Compression | Origin dynamic defaults to Gzip (CDN-safe); static pre-compressed `.br` / `.zst` / `.gz` enabled via `sendfile` + optional origin dynamic toggles |
+| Header preservation | Dedicated `/etc/nginx/snippets/wordpress-security-headers.conf` & HTTP/3 `wordpress-http3-headers.conf` included inside `location` blocks so child `add_header` rules preserve HSTS, `Vary`, and `Alt-Svc` |
+| Runtime sizing | Auto-calculated worker/process sizing + OPcache JIT tracing engine (64MB) for PHP 8.5/8.6 |
 | Kernel & Network tuning | Multi-gigabit sysctl buffers (16MB), BBRv3 / BBR, TCP Fast Open (RFC 7413), PMTU probing, idle persistence |
 | Modern Cryptography | Post-Quantum TLS 1.3 key exchange (`X25519MLKEM768`), OpenSSL 3.4/3.5 support, 8k low-latency SSL buffers |
 | Database layer | MariaDB 11.4 LTS with dynamic redo logging, verified WordPress core compatibility through 2029 |
@@ -375,7 +376,7 @@ brew install dazestack-wp
 
 #### 2. Debian / Ubuntu Package (`.deb`)
 ```bash
-curl -fsSL https://github.com/DazeStack/DazeStackWP/releases/download/v0.1.0/dazestack-wp_0.1.0_all.deb -o dazestack-wp.deb
+curl -fsSL https://github.com/DazeStack/DazeStackWP/releases/download/v0.1.2/dazestack-wp_0.1.2_all.deb -o dazestack-wp.deb
 sudo apt install -y ./dazestack-wp.deb
 sudo dazestack-wp
 ```
@@ -485,6 +486,7 @@ DazeStack WP is suitable for:
 | `enable-ssl` | Requests cert and enables secure vhost flow. | `sudo bash dazestack-wp.sh enable-ssl example.com` |
 | `delete-site` | Removes site and related configuration (with confirmation). | `sudo bash dazestack-wp.sh delete-site example.com` |
 | `upgrade-sites` | Applies new snippets/features to existing sites. | `sudo bash dazestack-wp.sh upgrade-sites` |
+| `upgrade-php` | Upgrades PHP runtime (default 8.6 via Sury), FPM pools, and vhost sockets. | `sudo bash dazestack-wp.sh upgrade-php 8.6` |
 
 ### Cache, Protocol, and Compression
 
@@ -493,6 +495,7 @@ DazeStack WP is suitable for:
 | `cache-status` | Shows cache hit/miss/bypass status. | `sudo bash dazestack-wp.sh cache-status --all` |
 | `cache-deep-check` | Performs deeper cache behavior probes. | `sudo bash dazestack-wp.sh cache-deep-check --all` |
 | `cache-purge-check` | Verifies purge module build/wiring readiness. | `sudo bash dazestack-wp.sh cache-purge-check` |
+| `flush-cache` | Runs multi-tier purge (Redis, transients, PHP-FPM/OPcache, Nginx microcache). | `sudo bash dazestack-wp.sh flush-cache --all` |
 | `protocol-check` | Deep protocol readiness check for HTTP/2 and HTTP/3 paths. | `sudo bash dazestack-wp.sh protocol-check --all` |
 | `protocol-enforce` | Enforces protocol directives on SSL vhosts. | `sudo bash dazestack-wp.sh protocol-enforce --all` |
 | `compression-status` | Reports gzip/brotli/zstd status (dynamic vs static-only). | `sudo bash dazestack-wp.sh compression-status` |
@@ -582,12 +585,12 @@ flowchart LR
 
 ## Interactive Menu Experience
 
-`dazestack-wp.sh menu` launches a full interactive operations console with 24 actions.
+`dazestack-wp.sh menu` launches a full interactive operations console with 28 actions.
 
 ```text
 MENU GROUPS
-- Installation & Site Ops: 1-7
-- Performance & Tuning: 8-9, 14, 22-24
+- Installation & Site Ops: 1-7, 20, 25
+- Performance & Tuning: 8-9, 14, 22-24, 26-28
 - Maintenance & Cleanup: 11-13, 15-16
 - CDN/Cloud/Media: 10, 17-19
 - Nginx Source Build (advanced): 21 (with nested submenu)
@@ -605,10 +608,15 @@ MENU GROUPS
 | `9` | Rebalance PHP-FPM pools |
 | `14` | Compression status |
 | `18` | Flush Redis object cache (all sites) |
+| `20` | Upgrade existing sites |
 | `21` | Nginx source build submenu |
 | `22` | Cache status report (HIT/MISS/BYPASS) |
 | `23` | Deep cache diagnostics |
 | `24` | Optimize compression profile |
+| `25` | Upgrade PHP runtime (`8.6` / `8.5`) |
+| `26` | Flush all caches (WP + Redis + Nginx + OPcache) |
+| `27` | Cache purge module readiness check |
+| `28` | Bulk WP-CLI ingestion mode (pause/resume purges) |
 
 ### Advanced Nginx Submenu
 

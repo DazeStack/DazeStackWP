@@ -4,7 +4,8 @@
 
 | Version line | Status |
 | --- | --- |
-| 0.0.x | Supported |
+| 0.1.x | Supported |
+| 0.0.x | Legacy (upgrade to 0.1.x recommended) |
 | pre-0.0.1 snapshots | Unsupported |
 
 ## Reporting a Vulnerability

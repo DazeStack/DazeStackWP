@@ -1,7 +1,7 @@
 # DazeStack WP - Quick Start Guide
 
-Current script version: `0.0.1 (Core)`
-Documentation updated: February 13, 2026
+Current script version: `0.1.2 (Core)`
+Documentation updated: December 7, 2026
 
 This guide is the fastest path to deploy and validate DazeStack WP on Ubuntu 24.04+.
 
@@ -26,7 +26,7 @@ sudo bash dazestack-wp.sh
 sudo bash dazestack-wp.sh health-check
 ```
 
-You should see all major services running (`nginx`, `mariadb`, `redis-server`, `php8.5-fpm`) and a healthy summary.
+You should see all major services running (`nginx`, `mariadb`, `redis-server`, `php8.6-fpm`) and a healthy summary.
 
 ## 4. Create Your First Site
 
@@ -66,12 +66,16 @@ sudo bash dazestack-wp.sh show-credentials example.com
 # List sites
 sudo bash dazestack-wp.sh list-sites
 
+# Upgrade PHP runtime in-place (e.g., to 8.6)
+sudo bash dazestack-wp.sh upgrade-php 8.6
+
 # Re-apply adaptive tuning
 sudo bash dazestack-wp.sh auto-tune
 
-# Cache diagnostics
+# Cache diagnostics and multi-tier flush
 sudo bash dazestack-wp.sh cache-status --all
 sudo bash dazestack-wp.sh cache-deep-check example.com
+sudo bash dazestack-wp.sh flush-cache --all
 
 # Compression state
 sudo bash dazestack-wp.sh compression-status
@@ -113,7 +117,7 @@ Successful output should include:
 sudo nginx -t
 
 # Service state
-sudo systemctl status nginx mariadb redis-server php8.5-fpm
+sudo systemctl status nginx mariadb redis-server php8.6-fpm
 
 # Installer logs
 tail -f /var/log/dazestack-wp/installation.log

@@ -1,7 +1,7 @@
 # DazeStack WP — Project Index
 
 Quick reference for navigating the codebase, commands, and documentation.  
-**Script version:** `0.0.1 (Core)` · **Index date:** March 2026
+**Script version:** `0.1.2 (Core)` · **Index date:** December 2026
 
 ---
 
@@ -11,7 +11,7 @@ Quick reference for navigating the codebase, commands, and documentation.
 |------|-------------|
 | **Name** | DazeStack WP |
 | **Role** | One-command WordPress LEMP automation for Ubuntu 24.04+ |
-| **Stack** | Nginx (source or package), PHP 8.5, MariaDB, Redis, Certbot |
+| **Stack** | Nginx (source or package), PHP 8.6, MariaDB, Redis, Certbot |
 | **Highlights** | Per-site isolation, FastCGI microcache, Redis object cache, encrypted creds/backups, health/tune/cache diagnostics |
 | **License** | AGPLv3 + Commercial (see `COMMERCIAL_LICENSE.md`) |
 
@@ -21,13 +21,13 @@ Quick reference for navigating the codebase, commands, and documentation.
 
 | File | Purpose |
 |------|--------|
-| **dazestack-wp.sh** | Main installer and CLI (~9.7k lines). Single entry point for install, site ops, cache, Nginx source build, backups, etc. |
+| **dazestack-wp.sh** | Main installer and CLI (~10.4k lines). Single entry point for install, site ops, cache, Nginx source build, backups, etc. |
 | **README.md** | Product overview, features, quick start, command reference, architecture, paths, licensing. |
 | **QUICK-START-GUIDE.md** | Minimal steps: install → health-check → create-site → DNS/SSL → daily ops. |
 | **FAQ.md** | OS support, production readiness, PHP version, Redis DB count, credentials, backups, SSL, HTTP/3, cache-purge-check, troubleshooting. |
 | **CONTRIBUTING.md** | Branch workflow, bash style, docs to update, validation commands, PR template, security contact. |
 | **SECURITY.md** | Security model and disclosure (path referenced in README). |
-| **CHANGELOG.md** | Version history; Unreleased + 0.0.1 + pre-0.0.1. |
+| **CHANGELOG.md** | Version history; 0.1.2 + 0.1.1 + 0.1.0 + 0.0.1 + pre-0.0.1. |
 | **dazestack-wp-audit.md** | Current audit: production readiness, legacy→current mapping, strengths, open risks, recommended controls. |
 | **LICENSE** | Project license (AGPLv3 + commercial). |
 | **LICENSES/AGPL-3.0.txt** | Full AGPLv3 text. |
@@ -90,6 +90,7 @@ Invocation: `sudo bash dazestack-wp.sh <command> [args]` or, after `install-cli`
 | **enable-ssl** &lt;domain&gt; | Request cert and enable HTTPS vhost. |
 | **ensure-http3-curl** | Build/ensure HTTP/3-capable curl. |
 | **factory-reset** [--force] | Destructive reset. |
+| **flush-cache** [domain\|--all] | Multi-tier purge (Redis, transients, PHP-FPM/OPcache, Nginx microcache). |
 | **flush-object-cache** | Flush Redis object cache for all sites. |
 | **health-check** | Full stack diagnostics (Nginx, MariaDB, Redis, PHP-FPM, etc.). |
 | **help**, **--help**, **-h** | Show help and command list. |
@@ -97,7 +98,7 @@ Invocation: `sudo bash dazestack-wp.sh <command> [args]` or, after `install-cli`
 | **list-features** | Show feature flags / capabilities. |
 | **list-phases** | List install phase names for `run-phase`. |
 | **list-sites** | List sites in domain registry. |
-| **menu** | Interactive TTY menu (24 actions). |
+| **menu** | Interactive TTY menu (28 actions). |
 | **nginx-auto-update** --enable\|--disable\|--run\|--status | Nginx source auto-update schedule. |
 | **nginx-source-build** &lt;version\|stable&gt; [--auto\|--no-auto] | Build Nginx from source (HTTP/3, Brotli, Zstd, cache purge). |
 | **optimize-images** [domain\|--all] | AVIF/WebP generation. |
@@ -109,10 +110,11 @@ Invocation: `sudo bash dazestack-wp.sh <command> [args]` or, after `install-cli`
 | **refresh-installation** [--force] | Re-run install flow. |
 | **run-phase** &lt;phase-name&gt; | Run a single installation phase. |
 | **show-credentials** &lt;domain&gt; | Show decrypted credentials for site. |
+| **upgrade-php** [version] | Upgrade PHP runtime, FPM pools, and vhost sockets (default: 8.6). |
 | **upgrade-sites** | Apply new snippets/features to existing sites. |
 | **update-cloudflare-ips** | Refresh Cloudflare real-IP config. |
 | **wp-bulk-start** &lt;domain&gt; | Suppress archive/homepage purges during batch jobs. |
-| **wp-bulk-finish** &lt;domain&gt; | Restore purge options and flush cache once. |
+| **wp-bulk-finish** &lt;domain&gt; | Restore purge options and surgically flush domain microcache once. |
 | **wp-bulk-run** &lt;domain&gt; &lt;cmd...&gt; | Run WP-CLI command with automated bulk purge suppression. |
 
 *(Empty `command` with TTY = menu; without TTY = full install.)*
@@ -158,7 +160,7 @@ Invocation: `sudo bash dazestack-wp.sh <command> [args]` or, after `install-cli`
 
 ## 7. Key environment / feature flags (selection)
 
-- **PHP:** `PHP_TARGET_VERSION` (default 8.5).
+- **PHP:** `PHP_TARGET_VERSION` (default 8.6 via Sury; override `8.5` for Ubuntu 26.04 native).
 - **Nginx source:** `ENABLE_NGINX_SOURCE_BUILD`, `NGINX_SOURCE_VERSION`, `ENABLE_CACHE_PURGE_MODULE`, `REQUIRE_CACHE_PURGE_MODULE`, `NGINX_CACHE_PURGE_REPO`, `NGINX_CACHE_PURGE_REPO_FALLBACK`.
 - **HTTP/3 & compression:** `ENABLE_HTTP3`, `ENABLE_BROTLI`, `ENABLE_ZSTD`, `ENABLE_HTTP3_FORCE_ALL`, `ENABLE_HTTP2_FORCE_ALL`.
 - **Security:** `ENABLE_SECURITY_HEADERS`, `ENABLE_CLOUDFLARE`.
