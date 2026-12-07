@@ -29,6 +29,9 @@ Quick reference for navigating the codebase, commands, and documentation.
 | **SECURITY.md** | Security model and disclosure (path referenced in README). |
 | **CHANGELOG.md** | Version history; 0.1.2 + 0.1.1 + 0.1.0 + 0.0.1 + pre-0.0.1. |
 | **dazestack-wp-audit.md** | Current audit: production readiness, legacy→current mapping, strengths, open risks, recommended controls. |
+| **tests/** | Automated unit tests (`test_safety_and_validation.sh`, `test_php_package.sh`). |
+| **Formula/dazestack-wp.rb** | Homebrew formula for macOS and Linuxbrew CLI packaging. |
+| **.github/workflows/ci.yml** | GitHub Actions CI workflow (LF check, syntax, unit tests, Debian policy & source build). |
 | **LICENSE** | Project license (AGPLv3 + commercial). |
 | **LICENSES/AGPL-3.0.txt** | Full AGPLv3 text. |
 | **COMMERCIAL_LICENSE.md** | Commercial licensing terms. |
@@ -154,7 +157,8 @@ Invocation: `sudo bash dazestack-wp.sh <command> [args]` or, after `install-cli`
 | /root/.dazestack-wp/ | Encrypted credentials; master/backup keys. |
 | /etc/dazestack-wp/ | Config (e.g. cloudflare-recommended.txt). |
 | /var/www/ | Site document roots. |
-| /usr/local/sbin/dazestack-wp | CLI wrapper (after install-cli). |
+| /usr/sbin/dazestack-wp | Binary installed by Debian package (`.deb` / `debian/rules`). |
+| /usr/local/sbin/dazestack-wp | Standalone CLI wrapper installed via `install-cli`. |
 
 ---
 

@@ -1,24 +1,24 @@
 dazestack-wp (0.1.2-1) noble; urgency=medium
 
-  * Release v0.1.2: Security header inheritance, FastCGI cache safety, and multi-tier purge.
+  * Release v0.1.2: PHP 8.6 runtime, header inheritance, multi-vhost QUIC, Redis socket parity & cache hardening.
   * Upgraded default PHP_TARGET_VERSION to 8.6 via packages.sury.org/php/ (noble & resolute) with PHP 8.5 native fallback and update-alternatives alignment.
   * Added upgrade-php [version] command to migrate FPM pools, all matching domain vhost sockets, and INSTALLATION_RECORD.txt in-place.
   * Added $skip_cache_set_cookie map to prevent caching responses that emit auth/session/cart Set-Cookie headers.
   * Switched FastCGI cache methods to GET-only and upgraded cache probes to GET with < 64-byte EMPTY_BODY detection.
   * Split security headers into /etc/nginx/snippets/wordpress-security-headers.conf and HTTP/3 Alt-Svc headers into /etc/nginx/snippets/wordpress-http3-headers.conf, preserving header inheritance in multi-line and single-line location blocks across split vhosts.
+  * Resolved Nginx QUIC duplicate reuseport parameter collision across multi-site SSL vhosts.
   * Fixed update_vhost_fastcgi_cache() awk handling for single-line locations, comments, and multi-line braces; switched enable_http3_for_vhost_file() to portable POSIX/BSD/GNU awk server matching.
   * Eliminated 17 pipefail SIGPIPE (| grep -q) traps across host, Redis, dpkg, PHP, UFW, BBR, and Nginx module checks.
+  * Migrated Redis completely to zero-latency Unix domain socket (/run/redis/redis-server.sock) with TCP disabled, standardized redis_exec helper (REDISCLI_AUTH), and eliminated MySQL /proc password exposure via stdin piping.
+  * Protected safe_cleanup() against root /var/www base directory deletion, enforced WP_MEMORY_LIMIT <= 512M, fixed wp-cron CWD, secured /dev/shm, and added backup MySQL socket fallback.
   * Hardened setup_sury_php_repo() active-source + keyring check, fixed check_php_package_availability() Sury/archive error messages, removed duplicate apt-get update after APT pinning, and switched purge_fastcgi_microcache_for_domain() to grep -arlZ.
   * Exposed upgrade-php, flush-cache, cache-purge-check, and bulk WP-CLI toggle as menu options 25-28.
   * Fixed ((ssl_candidates++)) crash in enable_http3_for_all_ssl_vhosts() under set -Eeuo pipefail.
   * Preserved on-disk dynamic Brotli/Zstd toggles and compression levels across auto-tune and upgrade-sites.
   * Added flush-cache [domain|--all] multi-tier purge command (Redis, transients, PHP-FPM/OPcache, targeted Nginx microcache, reload) and wired surgical domain purge into wp-bulk-finish.
-  * Expanded Nginx vhost probe shield (wp-content/debug.log, wp-config backups, webshells, DB admin probes, writable PHP execution).
-  * Fixed create_site() permissions to 0755 dirs / 0644 files and deduplicated Redis credential loading.
-  * Resolved NGINX_SOURCE_VERSION before recording nginx-build.json state and gated health-check Zstd/Brotli/HTTP3 checks on build flags.
-  * Replaced predictable /tmp/cloudflare-ips.conf.$$ paths with mktemp and added rm -f fallbacks for shred.
+  * Expanded Nginx vhost probe shield, separated create_site() 0755/0644 perms, resolved NGINX_SOURCE_VERSION before saving state, replaced /tmp/cloudflare-ips.conf.$$ with mktemp, and added tests/, Formula/, GitHub Actions CI, and /usr/sbin/dazestack-wp Debian policy compliance.
 
- -- Ashish Dungdung <mail@ashishdungdung.com>  Mon, 07 Dec 2026 13:45:00 +0530
+ -- Ashish Dungdung <mail@ashishdungdung.com>  Mon, 07 Dec 2026 14:15:00 +0530
 
 dazestack-wp (0.1.1-1) noble; urgency=medium
 

@@ -27,7 +27,8 @@ Recommended status: **Production-ready** for high-traffic WordPress & WooCommerc
 - **Empty-Body (`< 64` Bytes) Cache Probe Detection**: Upgraded `cache-status` and `cache-deep-check` from `HEAD` to `GET` with HTTP status + byte-size verification (`EMPTY_BODY` / `WARN_EMPTY_BODY`).
 - **Multi-Tier Cache Purge (`flush-cache [domain|--all]`)**: Unified Redis object cache flush, transients, PHP-FPM/OPcache reload, surgical per-domain (or global) FastCGI microcache removal, and Nginx reload; wired per-domain FastCGI purge into `wp-bulk-finish`.
 - **Expanded Nginx Vhost Probe Shield & Safe File Permissions**: Blocked `wp-content/debug.log`, `wp-config.php.*` backups, `wlwmanifest.xml`, webshell/DB-admin probes, and PHP execution in `wp-content/cache/` & `backups*`; separated `create_site()` permissions to `0755` directories / `0644` files.
-- **Bash `set -Eeuo pipefail`, SIGPIPE, & Config State Fixes**: Fixed `((++ssl_candidates))` in `enable_http3_for_all_ssl_vhosts()`, eliminated 17 `| grep -q` SIGPIPE hazards under `pipefail`, fixed portable POSIX/BSD/GNU `awk` server matching + single-line/comment handling, preserved on-disk dynamic Brotli/Zstd toggles & levels across `auto-tune`, resolved `NGINX_SOURCE_VERSION` prior to saving `nginx-build.json`, gated `phase_health_check()` module checks on `NGINX_BUILD_*_REQUIRED`, switched Cloudflare IP temp files to `mktemp`, and added interactive menu options `25–28`.
+- **Bash `set -Eeuo pipefail`, SIGPIPE, & Config State Fixes**: Fixed `((++ssl_candidates))` in `enable_http3_for_all_ssl_vhosts()`, resolved Nginx QUIC duplicate `reuseport` collisions across multi-site SSL vhosts, eliminated 17 `| grep -q` SIGPIPE hazards under `pipefail`, fixed portable POSIX/BSD/GNU `awk` server matching + single-line/comment handling, preserved on-disk dynamic Brotli/Zstd toggles & levels across `auto-tune`, resolved `NGINX_SOURCE_VERSION` prior to saving `nginx-build.json`, gated `phase_health_check()` module checks on `NGINX_BUILD_*_REQUIRED`, switched Cloudflare IP temp files to `mktemp`, protected `safe_cleanup()` against base directory removal, and added interactive menu options `25–28`.
+- **Redis Unix Socket & `/proc` Credential Hardening**: Enforced zero-TCP Unix domain socket (`/run/redis/redis-server.sock`, `port 0`), `REDISCLI_AUTH` via `redis_exec()`, STDIN query piping (`mysql <<< "$query"`), bounded `WP_MEMORY_LIMIT` (`<= 512M`), `cd "$wp_root"` for `wp-cron.php`, Debian `/usr/sbin/dazestack-wp` packaging compliance, and CI unit tests (`tests/test_safety_and_validation.sh`, `tests/test_php_package.sh`).
 
 ## What Changed Previously (v0.1.1 Hardening & Production Verification)
 
@@ -100,7 +101,7 @@ sudo bash dazestack-wp.sh cache-purge-check
 
 These are not blockers for all environments, but should be managed:
 
-1. No formal CI test suite in this repository for full install paths.
+1. Automated unit checks (`tests/test_safety_and_validation.sh`, `tests/test_php_package.sh`) and GitHub Actions CI cover pure functions, syntax, and Debian packaging, while full-stack Ubuntu install paths remain validated via staging deploys.
 2. Script requires root and performs broad system changes.
 3. Dependency and repository availability can affect deterministic builds.
 4. Security posture depends on host lifecycle controls (patching, SSH policy, monitoring, incident response).
