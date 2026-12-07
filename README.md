@@ -187,7 +187,7 @@ DazeStack WP ships with multiple performance modules enabled and wired together 
 | Header preservation | Dedicated `/etc/nginx/snippets/wordpress-security-headers.conf` & HTTP/3 `wordpress-http3-headers.conf` included inside `location` blocks so child `add_header` rules preserve HSTS, `Vary`, and `Alt-Svc` |
 | Runtime sizing | Auto-calculated worker/process sizing + OPcache JIT tracing engine (64MB) for PHP 8.5/8.6 |
 | Kernel & Network tuning | Multi-gigabit sysctl buffers (16MB), BBRv3 / BBR, TCP Fast Open (RFC 7413), PMTU probing, idle persistence |
-| Modern Cryptography | Post-Quantum TLS 1.3 key exchange (`X25519MLKEM768`), OpenSSL 3.4/3.5 support, 8k low-latency SSL buffers |
+| Modern Cryptography | Post-Quantum TLS 1.3 key exchange (`X25519MLKEM768`), OpenSSL 3.5/3.6 support, 8k low-latency SSL buffers |
 | Database layer | MariaDB 12.3 LTS (official repo on Ubuntu 24.04 & 26.04 with OS-native fallback) and dynamic redo logging |
 | Systemd Sandboxing | Drop-in unit overrides enforcing 1M+ file descriptors, `TasksMax=infinity`, `PrivateTmp`, `ProtectSystem=full` |
 

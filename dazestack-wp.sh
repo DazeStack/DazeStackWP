@@ -2217,7 +2217,8 @@ ensure_wp_cli() {
     fi
     
     log_info "Installing WP-CLI..."
-    if ! curl -fsSL "$WP_CLI_URL" -o "$WP_CLI_BIN" 2>/dev/null; then
+    if ! curl -fsSL --connect-timeout 15 --max-time 120 "$WP_CLI_URL" -o "$WP_CLI_BIN" 2>/dev/null; then
+        rm -f "$WP_CLI_BIN" 2>/dev/null || true
         log_error "Failed to download WP-CLI"
         return 1
     fi
@@ -2225,6 +2226,7 @@ ensure_wp_cli() {
     chmod +x "$WP_CLI_BIN"
     
     if ! "$WP_CLI_BIN" --info >/dev/null 2>&1; then
+        rm -f "$WP_CLI_BIN" 2>/dev/null || true
         log_error "WP-CLI installation verification failed"
         return 1
     fi
@@ -3612,9 +3614,9 @@ write_nginx_dynamic_module_conf() {
 get_latest_nginx_stable_version() {
     local page=""
     if command -v curl >/dev/null 2>&1; then
-        page=$(curl -fsSL https://nginx.org/download/ 2>/dev/null || true)
+        page=$(curl -fsSL --connect-timeout 10 --max-time 20 https://nginx.org/download/ 2>/dev/null || true)
     elif command -v wget >/dev/null 2>&1; then
-        page=$(wget -qO- https://nginx.org/download/ 2>/dev/null || true)
+        page=$(wget -qO- --timeout=20 https://nginx.org/download/ 2>/dev/null || true)
     fi
     if [[ -z "$page" ]]; then
         return 1
@@ -4101,7 +4103,7 @@ build_nginx_from_source() {
     local openssl_dir="${NGINX_SOURCE_BUILD_ROOT}/openssl-quic"
 
     rm -rf "$src_dir"
-    if ! curl -fsSL "https://nginx.org/download/nginx-${version}.tar.gz" -o "$src_tar"; then
+    if ! curl -fsSL --connect-timeout 15 --max-time 180 "https://nginx.org/download/nginx-${version}.tar.gz" -o "$src_tar"; then
         log_error "Failed to download Nginx source tarball"
         return 1
     fi
@@ -4378,6 +4380,11 @@ SYSCTL_BBR
 
 install_cli_wrapper() {
     local src="$SCRIPT_DIR/$SCRIPT_NAME"
+    if [[ -x /usr/sbin/dazestack-wp ]]; then
+        ln -sf /usr/sbin/dazestack-wp "$CLI_WRAPPER" 2>/dev/null || true
+        log_success "Linked CLI wrapper: $CLI_WRAPPER -> /usr/sbin/dazestack-wp"
+        return 0
+    fi
     if [[ -f "$src" ]]; then
         install -m 0755 "$src" "$CLI_WRAPPER" 2>/dev/null || true
         log_success "Installed CLI wrapper: $CLI_WRAPPER"
@@ -4392,7 +4399,10 @@ install_auto_tune_cron() {
     cat > "$AUTO_TUNE_SCRIPT" <<AUTO_TUNE
 #!/bin/bash
 set -euo pipefail
-${CLI_WRAPPER} auto-tune --non-interactive >/dev/null 2>&1 || true
+CLI_BIN=\$(command -v dazestack-wp 2>/dev/null || true)
+[[ -z "\$CLI_BIN" && -x /usr/sbin/dazestack-wp ]] && CLI_BIN="/usr/sbin/dazestack-wp"
+[[ -z "\$CLI_BIN" ]] && CLI_BIN="${CLI_WRAPPER}"
+"\$CLI_BIN" auto-tune --non-interactive >/dev/null 2>&1 || true
 AUTO_TUNE
     chmod +x "$AUTO_TUNE_SCRIPT"
     cat > "$AUTO_TUNE_CRON_FILE" <<AUTO_TUNE_CRON
@@ -4407,7 +4417,10 @@ enable_nginx_auto_update() {
     cat > "$NGINX_AUTO_UPDATE_SCRIPT" <<NGINX_AUTO
 #!/bin/bash
 set -euo pipefail
-${CLI_WRAPPER} nginx-auto-update --run >/dev/null 2>&1 || true
+CLI_BIN=\$(command -v dazestack-wp 2>/dev/null || true)
+[[ -z "\$CLI_BIN" && -x /usr/sbin/dazestack-wp ]] && CLI_BIN="/usr/sbin/dazestack-wp"
+[[ -z "\$CLI_BIN" ]] && CLI_BIN="${CLI_WRAPPER}"
+"\$CLI_BIN" nginx-auto-update --run >/dev/null 2>&1 || true
 NGINX_AUTO
     chmod +x "$NGINX_AUTO_UPDATE_SCRIPT"
     cat > "$NGINX_AUTO_UPDATE_CRON" <<NGINX_CRON
@@ -4733,7 +4746,7 @@ setup_sury_php_repo() {
     keyring_deb=$(mktemp /tmp/debsuryorg-archive-keyring.XXXXXX.deb 2>/dev/null || echo "")
     [[ -n "$keyring_deb" ]] || return 1
 
-    if ! curl -fsSLo "$keyring_deb" "https://packages.sury.org/debsuryorg-archive-keyring.deb" 2>/dev/null; then
+    if ! curl -fsSLo "$keyring_deb" --connect-timeout 15 --max-time 60 "https://packages.sury.org/debsuryorg-archive-keyring.deb" 2>/dev/null; then
         rm -f "$keyring_deb" 2>/dev/null || true
         return 1
     fi
@@ -5037,7 +5050,7 @@ setup_mariadb_repo() {
     local setup_script
     setup_script=$(mktemp /tmp/mariadb_repo_setup.XXXXXX 2>/dev/null || echo "")
     [[ -n "$setup_script" ]] || return 1
-    if curl -fsSL https://r.mariadb.com/downloads/mariadb_repo_setup -o "$setup_script"; then
+    if curl -fsSL --connect-timeout 15 --max-time 60 https://r.mariadb.com/downloads/mariadb_repo_setup -o "$setup_script"; then
         chmod +x "$setup_script"
         bash "$setup_script" \
             --os-type=ubuntu \
@@ -5106,6 +5119,22 @@ phase_mariadb() {
 
 setup_redis_repo() {
     log_info "Configuring official Redis repository (packages.redis.io/deb)..."
+    local redis_active="false"
+    local src_file=""
+    for src_file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+        [[ -f "$src_file" ]] || continue
+        if grep -qE '^[[:space:]]*[^#].*packages\.redis\.io/deb' "$src_file" 2>/dev/null; then
+            if ! grep -qiE '^[[:space:]]*Enabled:[[:space:]]*no([[:space:]]|$)' "$src_file" 2>/dev/null; then
+                redis_active="true"
+                break
+            fi
+        fi
+    done
+    if [[ "$redis_active" == "true" && -f /usr/share/keyrings/redis-archive-keyring.gpg ]]; then
+        log_debug "Official Redis repository already configured"
+        return 0
+    fi
+
     if ! command -v curl >/dev/null 2>&1 || ! command -v gpg >/dev/null 2>&1; then
         safe_apt_install curl lsb-release gnupg ca-certificates || return 1
     fi
@@ -5118,14 +5147,21 @@ setup_redis_repo() {
         return 1
     fi
 
-    curl -fsSL https://packages.redis.io/gpg | gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg --yes 2>/dev/null || return 1
+    curl -fsSL --connect-timeout 15 --max-time 60 https://packages.redis.io/gpg | gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg --yes 2>/dev/null || return 1
     chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg 2>/dev/null || true
-    echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb ${codename} main" > /etc/apt/sources.list.d/redis.list
+    rm -f /etc/apt/sources.list.d/redis.list 2>/dev/null || true
+    cat > /etc/apt/sources.list.d/redis.sources <<REDIS_SRC
+Types: deb
+URIs: https://packages.redis.io/deb
+Suites: ${codename}
+Components: main
+Signed-By: /usr/share/keyrings/redis-archive-keyring.gpg
+REDIS_SRC
     if ! apt-get update >/dev/null 2>&1; then
-        rm -f /etc/apt/sources.list.d/redis.list 2>/dev/null || true
+        rm -f /etc/apt/sources.list.d/redis.sources 2>/dev/null || true
         return 1
     fi
-    log_success "Official Redis repository configured for '$codename'"
+    log_success "Official Redis DEB822 repository configured for '$codename'"
     return 0
 }
 
@@ -6875,45 +6911,65 @@ show_cdn_status() {
 
 update_vhost_image_optimization() {
     local domain=$1
-    local conf="/etc/nginx/sites-available/${domain}.conf"
-    if [[ ! -f "$conf" ]]; then
+    local -a vhost_files=()
+    local conf=""
+    while IFS= read -r conf; do
+        [[ -n "$conf" && -f "$conf" ]] && vhost_files+=("$conf")
+    done < <(find_vhost_files_for_domain "$domain" 2>/dev/null || true)
+
+    if [[ ${#vhost_files[@]} -eq 0 ]]; then
         log_warn "Nginx vhost not found for $domain"
         return 1
     fi
-    if grep -q "/etc/nginx/snippets/wordpress-images.conf" "$conf"; then
-        return 0
-    fi
 
-    local tmp="${conf}.tmp"
     local insert_comment="    # Image optimization (AVIF/WebP when available)"
     local insert_include="    include /etc/nginx/snippets/wordpress-images.conf;"
+    local updated=0
+    local had_any=0
 
-    if grep -q "# Static files caching" "$conf"; then
-        awk -v comment="$insert_comment" -v include="$insert_include" '
-            !done && $0 ~ /# Static files caching/ {
-                print comment
-                print include
-                done=1
-            }
-            { print }
-        ' "$conf" > "$tmp"
-    else
-        awk -v comment="$insert_comment" -v include="$insert_include" '
-            !done && $0 ~ /# PHP processing/ {
-                print comment
-                print include
-                done=1
-            }
-            { print }
-        ' "$conf" > "$tmp"
-    fi
+    for conf in "${vhost_files[@]}"; do
+        if grep -q "/etc/nginx/snippets/wordpress-images.conf" "$conf"; then
+            had_any=1
+            continue
+        fi
 
-    if [[ -s "$tmp" ]] && grep -q "include /etc/nginx/snippets/wordpress-images.conf;" "$tmp"; then
-        mv "$tmp" "$conf"
-        log_info "Added image optimization include for $domain"
+        local tmp="${conf}.tmp"
+        if grep -q "# Static files caching" "$conf"; then
+            awk -v comment="$insert_comment" -v include="$insert_include" '
+                !done && $0 ~ /# Static files caching/ {
+                    print comment
+                    print include
+                    done=1
+                }
+                { print }
+            ' "$conf" > "$tmp"
+        else
+            awk -v comment="$insert_comment" -v include="$insert_include" '
+                !done && $0 ~ /# PHP processing/ {
+                    print comment
+                    print include
+                    done=1
+                }
+                { print }
+            ' "$conf" > "$tmp"
+        fi
+
+        if [[ -s "$tmp" ]] && grep -q "include /etc/nginx/snippets/wordpress-images.conf;" "$tmp"; then
+            mv "$tmp" "$conf"
+            ((++updated))
+            had_any=1
+        else
+            rm -f "$tmp"
+        fi
+    done
+
+    if [[ $updated -gt 0 ]]; then
+        log_info "Added image optimization include for $domain ($updated file(s))"
         return 0
     fi
-    rm -f "$tmp"
+    if [[ $had_any -gt 0 ]]; then
+        return 0
+    fi
     log_warn "Failed to update vhost for $domain"
     return 1
 }
@@ -8002,10 +8058,17 @@ delete_site() {
         systemctl reload php${PHP_VERSION}-fpm 2>/dev/null || log_warn "Failed to reload PHP-FPM"
     fi
     
-    # Remove Nginx configuration
+    # Remove Nginx configuration (primary + any split SSL vhosts)
     log_info "Removing Nginx configuration..."
-    rm -f "/etc/nginx/sites-available/$domain.conf"
-    rm -f "/etc/nginx/sites-enabled/$domain.conf"
+    local vhost_conf=""
+    while IFS= read -r vhost_conf; do
+        [[ -n "$vhost_conf" ]] || continue
+        local vhost_base
+        vhost_base=$(basename "$vhost_conf")
+        rm -f "$vhost_conf" "/etc/nginx/sites-enabled/$vhost_base" 2>/dev/null || true
+    done < <(find_vhost_files_for_domain "$domain" 2>/dev/null || true)
+    rm -f "/etc/nginx/sites-available/$domain.conf" "/etc/nginx/sites-enabled/$domain.conf" 2>/dev/null || true
+    purge_fastcgi_microcache_for_domain "$domain" 2>/dev/null || true
     
     if validate_nginx_config_or_recover_modules "Nginx configuration invalid after site removal"; then
         systemctl reload nginx || log_warn "Failed to reload Nginx"
@@ -8955,7 +9018,6 @@ cache_status_for_site() {
     local domain=""
     domain=$(validate_domain "$domain_raw") || return 1
 
-    local conf="/etc/nginx/sites-available/${domain}.conf"
     local has_cache="no"
     local has_methods="no"
     local has_bypass="no"
@@ -8965,12 +9027,14 @@ cache_status_for_site() {
     local code3="000" bytes3="0"
     local health="WARN"
 
-    if [[ -f "$conf" ]]; then
-        grep -q 'fastcgi_cache wordpress_cache;' "$conf" 2>/dev/null && has_cache="yes"
-        grep -qE 'fastcgi_cache_methods GET( HEAD)?;' "$conf" 2>/dev/null && has_methods="yes"
-        grep -q 'fastcgi_cache_bypass \$skip_cache_request;' "$conf" 2>/dev/null && has_bypass="yes"
-        grep -qE 'fastcgi_no_cache \$skip_cache_request( \$upstream_http_set_cookie| \$skip_cache_set_cookie)?;' "$conf" 2>/dev/null && has_no_cache="yes"
-    fi
+    local vhost_conf=""
+    while IFS= read -r vhost_conf; do
+        [[ -n "$vhost_conf" && -f "$vhost_conf" ]] || continue
+        grep -q 'fastcgi_cache wordpress_cache;' "$vhost_conf" 2>/dev/null && has_cache="yes"
+        grep -qE 'fastcgi_cache_methods GET( HEAD)?;' "$vhost_conf" 2>/dev/null && has_methods="yes"
+        grep -q 'fastcgi_cache_bypass \$skip_cache_request;' "$vhost_conf" 2>/dev/null && has_bypass="yes"
+        grep -qE 'fastcgi_no_cache \$skip_cache_request( \$upstream_http_set_cookie| \$skip_cache_set_cookie)?;' "$vhost_conf" 2>/dev/null && has_no_cache="yes"
+    done < <(find_vhost_files_for_domain "$domain" 2>/dev/null || true)
 
     base_url=$(resolve_site_probe_url "$domain" 2>/dev/null || true)
     if [[ -n "$base_url" ]]; then

@@ -81,6 +81,20 @@ else
     ((fail_count++))
 fi
 
+# 5. Version comparison & OpenSSL tag helper tests
+assert_true "version_is_ge: 3.6.5 >= 3.5.1" 'version_is_ge "3.6.5" "3.5.1"'
+assert_false "version_is_ge: 3.4.0 >= 3.5.1" 'version_is_ge "3.4.0" "3.5.1"'
+assert_true "nginx_version_is_older: 1.28.1 < 1.30.8" 'nginx_version_is_older "1.28.1" "1.30.8"'
+assert_false "nginx_version_is_older: 1.30.8 < 1.30.8" 'nginx_version_is_older "1.30.8" "1.30.8"'
+ossl_ver=$(openssl_tag_version "openssl-3.6.5")
+if [[ "$ossl_ver" == "3.6.5" ]]; then
+    echo -e "[\033[0;32mPASS\033[0m] openssl_tag_version extracted: $ossl_ver"
+    ((pass_count++))
+else
+    echo -e "[\033[0;31mFAIL\033[0m] openssl_tag_version expected '3.6.5', got '$ossl_ver'"
+    ((fail_count++))
+fi
+
 echo "Test summary: $pass_count passed, $fail_count failed"
 if [[ $fail_count -gt 0 ]]; then
     exit 1
