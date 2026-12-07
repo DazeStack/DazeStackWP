@@ -325,35 +325,35 @@ DazeStack WP is designed for VPS/cloud launches and future copy-paste install re
 <table>
   <tr>
     <td align="center">
-      <a href="https://signup.upcloud.com/?promo=47N5Q6"><img alt="UpCloud" src="https://logo.clearbit.com/upcloud.com" width="80"><br>UpCloud</a>
+      <a href="https://signup.upcloud.com/?promo=47N5Q6"><img alt="UpCloud" src="assets/providers/upcloud.png" width="64"><br>UpCloud</a>
     </td>
     <td align="center">
-      <a href="https://www.cloudways.com/en/?id=37017"><img alt="Cloudways" src="https://logo.clearbit.com/cloudways.com" width="80"><br>Cloudways</a>
+      <a href="https://www.cloudways.com/en/?id=37017"><img alt="Cloudways" src="assets/providers/cloudways.png" width="64"><br>Cloudways</a>
     </td>
     <td align="center">
-      <a href="https://www.wqwln8trk.com/35WQKDHRL/724Q1H9KF/?source_id=github&sub1=dazestackwp"><img alt="WP Engine" src="https://logo.clearbit.com/wpengine.com" width="80"><br>WP Engine</a>
-    </td>
-  </tr>
-  <tr>
-    <td align="center">
-      <a href="https://aws.amazon.com/ec2/"><img alt="AWS" src="https://logo.clearbit.com/aws.amazon.com" width="80"><br>AWS EC2</a>
-    </td>
-    <td align="center">
-      <a href="https://www.digitalocean.com/"><img alt="DigitalOcean" src="https://logo.clearbit.com/digitalocean.com" width="80"><br>DigitalOcean</a>
-    </td>
-    <td align="center">
-      <a href="https://www.hetzner.com/cloud"><img alt="Hetzner" src="https://logo.clearbit.com/hetzner.com" width="80"><br>Hetzner</a>
+      <a href="https://www.wqwln8trk.com/35WQKDHRL/724Q1H9KF/?source_id=github&sub1=dazestackwp"><img alt="WP Engine" src="assets/providers/wpengine.png" width="64"><br>WP Engine</a>
     </td>
   </tr>
   <tr>
     <td align="center">
-      <a href="https://www.hostinger.com/"><img alt="Hostinger" src="https://logo.clearbit.com/hostinger.com" width="80"><br>Hostinger</a>
+      <a href="https://aws.amazon.com/ec2/"><img alt="AWS" src="assets/providers/aws.png" width="64"><br>AWS EC2</a>
     </td>
     <td align="center">
-      <a href="https://www.kamatera.com/"><img alt="Kamatera" src="https://logo.clearbit.com/kamatera.com" width="80"><br>Kamatera</a>
+      <a href="https://www.digitalocean.com/"><img alt="DigitalOcean" src="assets/providers/digitalocean.png" width="64"><br>DigitalOcean</a>
     </td>
     <td align="center">
-      <a href="https://www.ionos.com/"><img alt="IONOS" src="https://logo.clearbit.com/ionos.com" width="80"><br>IONOS</a>
+      <a href="https://www.hetzner.com/cloud"><img alt="Hetzner" src="assets/providers/hetzner.png" width="64"><br>Hetzner</a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">
+      <a href="https://www.hostinger.com/"><img alt="Hostinger" src="assets/providers/hostinger.png" width="64"><br>Hostinger</a>
+    </td>
+    <td align="center">
+      <a href="https://www.kamatera.com/"><img alt="Kamatera" src="assets/providers/kamatera.png" width="64"><br>Kamatera</a>
+    </td>
+    <td align="center">
+      <a href="https://www.ionos.com/"><img alt="IONOS" src="assets/providers/ionos.png" width="64"><br>IONOS</a>
     </td>
   </tr>
 </table>
