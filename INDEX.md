@@ -11,7 +11,7 @@ Quick reference for navigating the codebase, commands, and documentation.
 |------|-------------|
 | **Name** | DazeStack WP |
 | **Role** | One-command WordPress LEMP automation for Ubuntu 24.04+ |
-| **Stack** | Nginx (source or package), PHP 8.6, MariaDB, Redis, Certbot |
+| **Stack** | Nginx (source or package), PHP 8.6, MariaDB 12.3 LTS, Redis 8.x, Certbot |
 | **Highlights** | Per-site isolation, FastCGI microcache, Redis object cache, encrypted creds/backups, health/tune/cache diagnostics |
 | **License** | AGPLv3 + Commercial (see `COMMERCIAL_LICENSE.md`) |
 
@@ -165,6 +165,7 @@ Invocation: `sudo bash dazestack-wp.sh <command> [args]` or, after `install-cli`
 ## 7. Key environment / feature flags (selection)
 
 - **PHP:** `PHP_TARGET_VERSION` (default 8.6 via Sury; override `8.5` for Ubuntu 26.04 native).
+- **Database & Cache:** `ENABLE_MARIADB_OFFICIAL_REPO` (default `true`), `MARIADB_TARGET_VERSION` (default `12.3`), `ENABLE_REDIS_OFFICIAL_REPO` (default `true` for `packages.redis.io/deb` Redis 8.x).
 - **Nginx source:** `ENABLE_NGINX_SOURCE_BUILD`, `NGINX_SOURCE_VERSION`, `ENABLE_CACHE_PURGE_MODULE`, `REQUIRE_CACHE_PURGE_MODULE`, `NGINX_CACHE_PURGE_REPO`, `NGINX_CACHE_PURGE_REPO_FALLBACK`.
 - **HTTP/3 & compression:** `ENABLE_HTTP3`, `ENABLE_BROTLI`, `ENABLE_ZSTD`, `ENABLE_HTTP3_FORCE_ALL`, `ENABLE_HTTP2_FORCE_ALL`.
 - **Security:** `ENABLE_SECURITY_HEADERS`, `ENABLE_CLOUDFLARE`.

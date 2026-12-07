@@ -1,6 +1,8 @@
 dazestack-wp (0.1.2-1) noble; urgency=medium
 
   * Release v0.1.2: PHP 8.6 runtime, header inheritance, multi-vhost QUIC, Redis socket parity & cache hardening.
+  * Upgraded default MariaDB to 12.3 LTS (ENABLE_MARIADB_OFFICIAL_REPO=true) with --os-version=<codename> for noble & resolute and OS fallback; enabled official packages.redis.io/deb Redis 8.x (ENABLE_REDIS_OFFICIAL_REPO=true) with Release probe, redis.list rollback guard, supervised auto, and cleanup in remove_apt_sources().
+  * Capped official OpenSSL latest-stable resolution to 3.5.x/3.6.x (resolving openssl-3.6.5 safely below OpenSSL 4.x) and updated Nginx (1.30.8) and Zstd (v1.6.0) fallbacks.
   * Upgraded default PHP_TARGET_VERSION to 8.6 via packages.sury.org/php/ (noble & resolute) with PHP 8.5 native fallback and update-alternatives alignment.
   * Added upgrade-php [version] command to migrate FPM pools, all matching domain vhost sockets, and INSTALLATION_RECORD.txt in-place.
   * Added $skip_cache_set_cookie map to prevent caching responses that emit auth/session/cart Set-Cookie headers.

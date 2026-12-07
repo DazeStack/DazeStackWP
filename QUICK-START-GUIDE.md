@@ -91,7 +91,7 @@ REQUIRE_CACHE_PURGE_MODULE=true \
 NGINX_CACHE_PURGE_REPO=https://github.com/nginx-modules/ngx_cache_purge.git \
 NGINX_CACHE_PURGE_REF=master \
 LOG_FILE_OUTPUT_ENABLED=true \
-bash dazestack-wp.sh nginx-source-build 1.28.2 --auto
+bash dazestack-wp.sh nginx-source-build 1.30.8 --auto
 ```
 
 Validate readiness:

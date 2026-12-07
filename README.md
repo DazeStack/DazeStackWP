@@ -9,8 +9,8 @@
   <img alt="Ubuntu" src="https://img.shields.io/badge/ubuntu-24.04%20%7C%2026.04%20LTS-E95420?style=for-the-badge">
   <img alt="Nginx" src="https://img.shields.io/badge/nginx-HTTP%2F3%20QUIC-009639?style=for-the-badge&logo=nginx&logoColor=white">
   <img alt="Post Quantum TLS" src="https://img.shields.io/badge/TLS%201.3-Post--Quantum%20(ML--KEM)-0f766e?style=for-the-badge">
-  <img alt="MariaDB" src="https://img.shields.io/badge/mariadb-11.4%20LTS-C0765A?style=for-the-badge&logo=mariadb&logoColor=white">
-  <img alt="Redis" src="https://img.shields.io/badge/redis-Unix%20Socket%20LTS-dc2626?style=for-the-badge&logo=redis&logoColor=white">
+  <img alt="MariaDB" src="https://img.shields.io/badge/mariadb-12.3%20LTS-C0765A?style=for-the-badge&logo=mariadb&logoColor=white">
+  <img alt="Redis" src="https://img.shields.io/badge/redis-8.x%20Unix%20Socket-dc2626?style=for-the-badge&logo=redis&logoColor=white">
   <img alt="PHP" src="https://img.shields.io/badge/php-8.5%20%7C%208.6%20JIT-777BB4?style=for-the-badge&logo=php&logoColor=white">
   <img alt="License" src="https://img.shields.io/badge/license-AGPLv3%20%2B%20Commercial-black?style=for-the-badge">
 </p>
@@ -188,7 +188,7 @@ DazeStack WP ships with multiple performance modules enabled and wired together 
 | Runtime sizing | Auto-calculated worker/process sizing + OPcache JIT tracing engine (64MB) for PHP 8.5/8.6 |
 | Kernel & Network tuning | Multi-gigabit sysctl buffers (16MB), BBRv3 / BBR, TCP Fast Open (RFC 7413), PMTU probing, idle persistence |
 | Modern Cryptography | Post-Quantum TLS 1.3 key exchange (`X25519MLKEM768`), OpenSSL 3.4/3.5 support, 8k low-latency SSL buffers |
-| Database layer | MariaDB 11.4 LTS with dynamic redo logging, verified WordPress core compatibility through 2029 |
+| Database layer | MariaDB 12.3 LTS (official repo on Ubuntu 24.04 & 26.04 with OS-native fallback) and dynamic redo logging |
 | Systemd Sandboxing | Drop-in unit overrides enforcing 1M+ file descriptors, `TasksMax=infinity`, `PrivateTmp`, `ProtectSystem=full` |
 
 ```text
@@ -279,7 +279,7 @@ Operationally, DazeStack WP adds diagnostics and lifecycle commands: health chec
       |                |                                                     |
       v                v (Zero-Overhead Unix Socket)                         |
 +-------------+   +-------------+                                            |
-| MariaDB 11.4|   |  Redis LTS  |  <--- object caching (25-40% faster) ------+
+| MariaDB 12.3|   |  Redis 8.x  |  <--- object caching (25-40% faster) ------+
 +-------------+   +-------------+
       |
       v

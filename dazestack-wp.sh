@@ -138,9 +138,9 @@ CDN_DEFAULT_SCHEME=${CDN_DEFAULT_SCHEME:-"https"}
 ENABLE_IMAGE_OPTIMIZATION=${ENABLE_IMAGE_OPTIMIZATION:-true}
 IMAGE_OPTIMIZER_CRON=${IMAGE_OPTIMIZER_CRON:-"35 3 * * *"}
 ENABLE_BBR=${ENABLE_BBR:-true}
-ENABLE_MARIADB_OFFICIAL_REPO=${ENABLE_MARIADB_OFFICIAL_REPO:-false}
-MARIADB_TARGET_VERSION=${MARIADB_TARGET_VERSION:-"11.4"}
-ENABLE_REDIS_OFFICIAL_REPO=${ENABLE_REDIS_OFFICIAL_REPO:-false}
+ENABLE_MARIADB_OFFICIAL_REPO=${ENABLE_MARIADB_OFFICIAL_REPO:-true}
+MARIADB_TARGET_VERSION=${MARIADB_TARGET_VERSION:-"12.3"}
+ENABLE_REDIS_OFFICIAL_REPO=${ENABLE_REDIS_OFFICIAL_REPO:-true}
 ENABLE_NGINX_SOURCE_BUILD=${ENABLE_NGINX_SOURCE_BUILD:-true}
 NGINX_SOURCE_VERSION=${NGINX_SOURCE_VERSION:-"latest-stable"}
 NGINX_SOURCE_BUILD_ROOT=${NGINX_SOURCE_BUILD_ROOT:-"/usr/local/src/dazestack-wp"}
@@ -162,13 +162,13 @@ BROTLI_BUILD_PIC=${BROTLI_BUILD_PIC:-true}
 NGINX_QUIC_OPENSSL_VENDOR=${NGINX_QUIC_OPENSSL_VENDOR:-"official"}
 NGINX_QUIC_OPENSSL_REPO_OFFICIAL=${NGINX_QUIC_OPENSSL_REPO_OFFICIAL:-"https://github.com/openssl/openssl.git"}
 NGINX_QUIC_OPENSSL_REPO_QUIC=${NGINX_QUIC_OPENSSL_REPO_QUIC:-"https://github.com/quictls/openssl.git"}
-# Pin to OpenSSL 3.5.1 LTS stable — OpenSSL 4.x introduced breaking API changes
-# (opaque ASN1_INTEGER struct, stricter const qualifiers) that fail Nginx compilation
-# under gcc 15 -Werror. Do not track "latest-stable" for this ref.
-NGINX_QUIC_OPENSSL_REF_OFFICIAL=${NGINX_QUIC_OPENSSL_REF_OFFICIAL:-"openssl-3.5.1"}
+# Cap official OpenSSL tracking to OpenSSL 3.5.x LTS / 3.6.x stable — OpenSSL 4.x introduced
+# breaking API changes (opaque ASN1_INTEGER struct, stricter const qualifiers) that fail Nginx
+# compilation under gcc 15 -Werror. resolve_latest_openssl_ref() enforces this 3.x boundary.
+NGINX_QUIC_OPENSSL_REF_OFFICIAL=${NGINX_QUIC_OPENSSL_REF_OFFICIAL:-"latest-stable"}
 NGINX_QUIC_OPENSSL_REF_QUIC=${NGINX_QUIC_OPENSSL_REF_QUIC:-"latest-stable"}
 NGINX_QUIC_OPENSSL_MIN_VERSION=${NGINX_QUIC_OPENSSL_MIN_VERSION:-"3.5.1"}
-NGINX_QUIC_OPENSSL_REF_OFFICIAL_FALLBACK=${NGINX_QUIC_OPENSSL_REF_OFFICIAL_FALLBACK:-"openssl-3.5.1"}
+NGINX_QUIC_OPENSSL_REF_OFFICIAL_FALLBACK=${NGINX_QUIC_OPENSSL_REF_OFFICIAL_FALLBACK:-"openssl-3.6.5"}
 NGINX_QUIC_OPENSSL_REF_QUIC_FALLBACK=${NGINX_QUIC_OPENSSL_REF_QUIC_FALLBACK:-"openssl-3.0.2-quic1"}
 NGINX_QUIC_OPENSSL_REPO=${NGINX_QUIC_OPENSSL_REPO:-""}
 NGINX_QUIC_OPENSSL_REF=${NGINX_QUIC_OPENSSL_REF:-""}
@@ -3636,7 +3636,7 @@ resolve_nginx_source_version() {
             echo "$latest"
             return 0
         fi
-        echo "1.28.1"
+        echo "1.30.8"
         return 0
     fi
     echo "$input"
@@ -3755,7 +3755,7 @@ build_zstd_pic() {
         if [[ -n "$latest_ref" ]]; then
             ref="$latest_ref"
         else
-            ref="v1.5.6"
+            ref="v1.6.0"
             log_warn "Failed to resolve latest Zstd tag; using fallback: $ref"
         fi
     fi
@@ -3910,7 +3910,7 @@ resolve_latest_openssl_ref() {
             pattern='refs/tags/openssl-[0-9]+\.[0-9]+\.[0-9]+-quic[0-9]+$'
             ;;
         official)
-            pattern='refs/tags/openssl-[0-9]+\.[0-9]+\.[0-9]+$'
+            pattern='refs/tags/openssl-3\.[56]\.[0-9]+$'
             ;;
         *)
             return 1
@@ -5015,22 +5015,41 @@ phase_nginx() {
     PHASE_CURRENT=4
 }
 setup_mariadb_repo() {
-    local target_ver="${MARIADB_TARGET_VERSION:-11.4}"
+    local target_ver="${MARIADB_TARGET_VERSION:-12.3}"
     log_info "Configuring official MariaDB repository for MariaDB $target_ver LTS..."
+    local src_f=""
+    for src_f in /etc/apt/sources.list.d/mariadb.sources /etc/apt/sources.list.d/mariadb.list; do
+        if [[ -f "$src_f" ]] && grep -qE '^[^#]*(mariadb\.com|mariadb\.org)' "$src_f" 2>/dev/null \
+            && grep -q "/${target_ver}" "$src_f" 2>/dev/null \
+            && ! grep -qiE '^[[:space:]]*Enabled:[[:space:]]*no([[:space:]]|$)' "$src_f" 2>/dev/null \
+            && [[ -f /etc/apt/keyrings/mariadb-keyring.gpg ]]; then
+            log_debug "MariaDB $target_ver LTS repository already configured"
+            apt-get update >/dev/null 2>&1 || true
+            return 0
+        fi
+    done
     if ! command -v curl >/dev/null 2>&1; then
-        safe_apt_install curl || return 1
+        safe_apt_install curl ca-certificates || return 1
     fi
+    local codename=""
+    codename=$(. /etc/os-release 2>/dev/null && echo "${VERSION_CODENAME:-}" || true)
+    [[ -z "$codename" ]] && codename=$(lsb_release -cs 2>/dev/null || echo "noble")
     local setup_script
-    setup_script=$(mktemp)
-    if curl -LsS https://r.mariadb.com/downloads/mariadb_repo_setup -o "$setup_script"; then
+    setup_script=$(mktemp /tmp/mariadb_repo_setup.XXXXXX 2>/dev/null || echo "")
+    [[ -n "$setup_script" ]] || return 1
+    if curl -fsSL https://r.mariadb.com/downloads/mariadb_repo_setup -o "$setup_script"; then
         chmod +x "$setup_script"
-        bash "$setup_script" --mariadb-server-version="mariadb-${target_ver}" >/dev/null 2>&1 || {
+        bash "$setup_script" \
+            --os-type=ubuntu \
+            --os-version="$codename" \
+            --mariadb-server-version="mariadb-${target_ver}" \
+            --skip-maxscale \
+            --skip-tools >/dev/null 2>&1 || {
             rm -f "$setup_script"
             return 1
         }
         rm -f "$setup_script"
-        apt-get update >/dev/null 2>&1 || true
-        log_success "Official MariaDB $target_ver LTS repository configured"
+        log_success "Official MariaDB $target_ver LTS repository configured for '$codename'"
         return 0
     fi
     rm -f "$setup_script"
@@ -5041,18 +5060,18 @@ phase_mariadb() {
     log_section "Phase 5: MariaDB Database Server"
     set_log_context "Phase-5" "MariaDB"
 
-    # On Ubuntu 26+ MariaDB 11.4 LTS is available natively — prefer official
-    # MariaDB repo only if the native version is older than the target.
+    # Ubuntu 26+ ships MariaDB 11.4 LTS natively (and mariadb_repo_setup omits 11.0-11.7 for resolute).
+    # For MariaDB 12.3 LTS (default) on 24.04 & 26.04, configure the official MariaDB repository,
+    # falling back cleanly to OS-native packages if offline or unavailable.
     local _mdb_os_major
     _mdb_os_major=$(. /etc/os-release 2>/dev/null && echo "${VERSION_ID%%.*}" || echo "24")
-    local _use_mariadb_repo="${ENABLE_MARIADB_OFFICIAL_REPO:-false}"
-    if [[ "$_mdb_os_major" -ge 26 ]]; then
-        # Ubuntu 26 ships MariaDB 11.4 LTS natively — use it; skip external repo
-        log_info "Ubuntu $_mdb_os_major: using native MariaDB packages (skipping external repo)"
+    local _use_mariadb_repo="${ENABLE_MARIADB_OFFICIAL_REPO:-true}"
+    if [[ "$_mdb_os_major" -ge 26 && "${MARIADB_TARGET_VERSION:-12.3}" == "11.4" ]]; then
+        log_info "Ubuntu $_mdb_os_major: using native MariaDB 11.4 LTS packages (skipping external repo)"
         _use_mariadb_repo="false"
     fi
     if [[ "$_use_mariadb_repo" == "true" ]]; then
-        setup_mariadb_repo || log_warn "Failed to configure official MariaDB repository; using OS default"
+        setup_mariadb_repo || log_warn "Failed to configure official MariaDB ${MARIADB_TARGET_VERSION:-12.3} repository; using OS default"
     fi
     
     DEBIAN_FRONTEND=noninteractive safe_apt_install mariadb-server mariadb-client || exit 1
@@ -5086,16 +5105,27 @@ phase_mariadb() {
 }
 
 setup_redis_repo() {
-    log_info "Configuring official Redis repository..."
-    if ! command -v curl >/dev/null 2>&1; then
-        safe_apt_install curl lsb-release gpg || return 1
+    log_info "Configuring official Redis repository (packages.redis.io/deb)..."
+    if ! command -v curl >/dev/null 2>&1 || ! command -v gpg >/dev/null 2>&1; then
+        safe_apt_install curl lsb-release gnupg ca-certificates || return 1
     fi
+    local codename=""
+    codename=$(. /etc/os-release 2>/dev/null && echo "${VERSION_CODENAME:-}" || true)
+    [[ -z "$codename" ]] && codename=$(lsb_release -cs 2>/dev/null || echo "noble")
+
+    if ! curl -fsSLI --connect-timeout 5 --max-time 10 "https://packages.redis.io/deb/dists/${codename}/Release" >/dev/null 2>&1; then
+        log_warn "Official Redis APT repository does not publish suite '$codename' or is unreachable"
+        return 1
+    fi
+
     curl -fsSL https://packages.redis.io/gpg | gpg --dearmor -o /usr/share/keyrings/redis-archive-keyring.gpg --yes 2>/dev/null || return 1
-    local codename
-    codename=$(lsb_release -cs 2>/dev/null || echo "noble")
+    chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg 2>/dev/null || true
     echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb ${codename} main" > /etc/apt/sources.list.d/redis.list
-    apt-get update >/dev/null 2>&1 || true
-    log_success "Official Redis repository configured"
+    if ! apt-get update >/dev/null 2>&1; then
+        rm -f /etc/apt/sources.list.d/redis.list 2>/dev/null || true
+        return 1
+    fi
+    log_success "Official Redis repository configured for '$codename'"
     return 0
 }
 
@@ -5103,16 +5133,10 @@ phase_redis() {
     log_section "Phase 6: Redis Cache Server"
     set_log_context "Phase-6" "Redis"
 
-    # Ubuntu 26+ ships Redis 8.x natively; packages.redis.io has no 'resolute'
-    # release file — same pattern as ondrej/php. Use native packages on Ubuntu 26+.
-    local _redis_os_major
-    _redis_os_major=$(. /etc/os-release 2>/dev/null && echo "${VERSION_ID%%.*}" || echo "24")
-    local _use_redis_repo="${ENABLE_REDIS_OFFICIAL_REPO:-false}"
-    if [[ "$_redis_os_major" -ge 26 ]]; then
-        log_info "Ubuntu $_redis_os_major: using native Redis packages (skipping packages.redis.io)"
-        _use_redis_repo="false"
-    fi
-
+    # Prefer official packages.redis.io/deb (Redis 8.x latest stable on both noble and resolute);
+    # setup_redis_repo() verifies Release availability before writing sources, falling back cleanly
+    # to Ubuntu archive Redis packages if offline or suite unavailable.
+    local _use_redis_repo="${ENABLE_REDIS_OFFICIAL_REPO:-true}"
     if [[ "$_use_redis_repo" == "true" ]]; then
         setup_redis_repo || log_warn "Failed to configure official Redis repository; using OS default"
     fi
@@ -5141,6 +5165,8 @@ requirepass $REDIS_PASSWORD
 port 0
 
 # Unix Socket (high performance local communication)
+supervised auto
+daemonize no
 unixsocket $REDIS_SOCKET
 unixsocketperm 770
 
@@ -5171,6 +5197,11 @@ REDIS_CREDS
     }
     
     usermod -aG redis www-data 2>/dev/null || true
+    mkdir -p "$(dirname "$REDIS_SOCKET")" 2>/dev/null || true
+    if id -u redis >/dev/null 2>&1; then
+        chown redis:redis "$(dirname "$REDIS_SOCKET")" 2>/dev/null || true
+    fi
+    chmod 755 "$(dirname "$REDIS_SOCKET")" 2>/dev/null || true
 
     # Disable Transparent Huge Pages (THP) for Redis performance
     if [[ -d /sys/kernel/mm/transparent_hugepage ]]; then
@@ -9505,6 +9536,8 @@ remove_apt_sources() {
     rm -f /etc/apt/sources.list.d/ondrej-nginx*.sources 2>/dev/null || true
     rm -f /etc/apt/sources.list.d/ondrej-ubuntu-nginx*.list 2>/dev/null || true
     rm -f /etc/apt/sources.list.d/ondrej-ubuntu-nginx*.sources 2>/dev/null || true
+    rm -f /etc/apt/sources.list.d/mariadb*.list /etc/apt/sources.list.d/mariadb*.sources 2>/dev/null || true
+    rm -f /etc/apt/sources.list.d/redis*.list /etc/apt/sources.list.d/redis*.sources 2>/dev/null || true
     rm -f "$ONDREJ_PHP_PREF_FILE" 2>/dev/null || true
     rm -f "$ONDREJ_NGINX_PREF_FILE" 2>/dev/null || true
 }
@@ -9939,7 +9972,7 @@ menu_nginx_source_build() {
     fi
     local default_version="${NGINX_BUILD_VERSION:-}"
     if [[ -z "$default_version" ]]; then
-        default_version=$(get_latest_nginx_stable_version 2>/dev/null || echo "1.28.1")
+        default_version=$(get_latest_nginx_stable_version 2>/dev/null || echo "1.30.8")
     fi
     version=$(prompt_input "Nginx version to build (pin)" "$default_version") || {
         log_warn "Nginx version is required"
@@ -10304,7 +10337,7 @@ main() {
                 esac
             done
             if [[ -z "$version" ]]; then
-                log_error "Nginx version required (e.g., 1.28.1 or 'stable')"
+                log_error "Nginx version required (e.g., 1.30.8 or 'stable')"
                 exit 1
             fi
             install_or_fallback_nginx_source "$version" "$auto_update" || exit 1
