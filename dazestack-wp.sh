@@ -137,6 +137,9 @@ ENABLE_CDN=${ENABLE_CDN:-true}
 CDN_DEFAULT_SCHEME=${CDN_DEFAULT_SCHEME:-"https"}
 ENABLE_IMAGE_OPTIMIZATION=${ENABLE_IMAGE_OPTIMIZATION:-true}
 IMAGE_OPTIMIZER_CRON=${IMAGE_OPTIMIZER_CRON:-"35 3 * * *"}
+IMAGE_OPTIMIZER_JOBS=${IMAGE_OPTIMIZER_JOBS:-"auto"}
+IMAGE_OPTIMIZER_WEBP_QUALITY=${IMAGE_OPTIMIZER_WEBP_QUALITY:-"82"}
+IMAGE_OPTIMIZER_AVIF_SPEED=${IMAGE_OPTIMIZER_AVIF_SPEED:-"6"}
 ENABLE_BBR=${ENABLE_BBR:-true}
 ENABLE_MARIADB_OFFICIAL_REPO=${ENABLE_MARIADB_OFFICIAL_REPO:-true}
 MARIADB_TARGET_VERSION=${MARIADB_TARGET_VERSION:-"12.3"}
@@ -2855,11 +2858,15 @@ NGINX_IMG_MAP
 }
 
 write_nginx_image_optimization_snippet() {
+    if [[ ! -f /etc/nginx/snippets/wordpress-http3-headers.conf ]]; then
+        write_nginx_http3_alt_svc_snippet "false"
+    fi
     if [[ "$ENABLE_IMAGE_OPTIMIZATION" != "true" ]]; then
         cat > /etc/nginx/snippets/wordpress-images.conf <<'NGINX_IMG_DISABLED'
 # Image optimization disabled (fallback to standard caching)
 location ~* \.(?:jpe?g|png|webp|avif)$ {
     include /etc/nginx/snippets/wordpress-security-headers.conf;
+    include /etc/nginx/snippets/wordpress-http3-headers.conf;
     expires 365d;
     add_header Cache-Control "public, immutable";
     access_log off;
@@ -2872,6 +2879,7 @@ NGINX_IMG_DISABLED
 # Image optimization (serve AVIF/WebP when available)
 location ~* \.(?:jpe?g|png|webp|avif)$ {
     include /etc/nginx/snippets/wordpress-security-headers.conf;
+    include /etc/nginx/snippets/wordpress-http3-headers.conf;
     add_header Vary Accept always;
     try_files $uri$dazestack_img_suffix $uri =404;
     expires 365d;
@@ -2904,49 +2912,144 @@ install_image_optimization_tools() {
 }
 
 write_image_optimizer_script() {
-    cat > "$IMAGE_OPTIMIZER_SCRIPT" <<'IMG_OPT'
+    local jobs_default="${IMAGE_OPTIMIZER_JOBS:-auto}"
+    local webp_q="${IMAGE_OPTIMIZER_WEBP_QUALITY:-82}"
+    local avif_speed="${IMAGE_OPTIMIZER_AVIF_SPEED:-6}"
+    cat > "$IMAGE_OPTIMIZER_SCRIPT" <<IMG_OPT_HDR
 #!/bin/bash
 set -euo pipefail
+DEFAULT_IMAGE_OPTIMIZER_JOBS="${jobs_default}"
+DEFAULT_WEBP_QUALITY="${webp_q}"
+DEFAULT_AVIF_SPEED="${avif_speed}"
+IMG_OPT_HDR
+    cat >> "$IMAGE_OPTIMIZER_SCRIPT" <<'IMG_OPT'
+
+# Prevent concurrent cron/manual runs from oversubscribing encoders
+LOCK_FILE="/run/dazestack-wp-image-optimize.lock"
+if command -v flock >/dev/null 2>&1; then
+    mkdir -p "$(dirname "$LOCK_FILE")" 2>/dev/null || true
+    exec 9>"$LOCK_FILE"
+    flock -n 9 || exit 0
+fi
+
+HAVE_WEBP="false"
+HAVE_AVIF="false"
+command -v cwebp >/dev/null 2>&1 && HAVE_WEBP="true"
+command -v avifenc >/dev/null 2>&1 && HAVE_AVIF="true"
+
+if [[ "$HAVE_WEBP" != "true" && "$HAVE_AVIF" != "true" ]]; then
+    exit 0
+fi
+
+USE_IONICE="false"
+command -v ionice >/dev/null 2>&1 && USE_IONICE="true"
+
+AVIF_JOBS_ARG=""
+if [[ "$HAVE_AVIF" == "true" ]]; then
+    avif_help=$(avifenc --help 2>&1 || true)
+    if grep -q -- "--jobs" <<< "$avif_help"; then
+        AVIF_JOBS_ARG="-j 1"
+    fi
+fi
+
+WORKERS="${IMAGE_OPTIMIZER_JOBS:-$DEFAULT_IMAGE_OPTIMIZER_JOBS}"
+if [[ "$WORKERS" == "auto" || ! "$WORKERS" =~ ^[0-9]+$ || "$WORKERS" -lt 1 ]]; then
+    CORES=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
+    WORKERS=$CORES
+    [[ "$WORKERS" -gt 8 ]] && WORKERS=8
+    [[ "$WORKERS" -lt 1 ]] && WORKERS=1
+fi
+
+WEBP_QUALITY="${IMAGE_OPTIMIZER_WEBP_QUALITY:-$DEFAULT_WEBP_QUALITY}"
+AVIF_SPEED="${IMAGE_OPTIMIZER_AVIF_SPEED:-$DEFAULT_AVIF_SPEED}"
+
+# Split budget across files & concurrent WebP+AVIF encoders per file
+if [[ "$HAVE_WEBP" == "true" && "$HAVE_AVIF" == "true" && "$WORKERS" -ge 2 ]]; then
+    OUTER_WORKERS=$(( (WORKERS + 1) / 2 ))
+    PARALLEL_PER_FILE="true"
+else
+    OUTER_WORKERS="$WORKERS"
+    PARALLEL_PER_FILE="false"
+fi
+
+export HAVE_WEBP HAVE_AVIF USE_IONICE AVIF_JOBS_ARG WEBP_QUALITY AVIF_SPEED PARALLEL_PER_FILE
+
+encode_webp() {
+    local file=$1
+    local out="${file}.webp"
+    if [[ -f "$out" && ! "$file" -nt "$out" ]]; then
+        return 0
+    fi
+    local tmp="${out}.tmp.$$.${RANDOM:-0}"
+    if [[ "$USE_IONICE" == "true" ]]; then
+        ionice -c2 -n7 nice -n 10 cwebp -quiet -q "$WEBP_QUALITY" "$file" -o "$tmp" >/dev/null 2>&1 || { rm -f "$tmp" 2>/dev/null || true; return 0; }
+    else
+        nice -n 10 cwebp -quiet -q "$WEBP_QUALITY" "$file" -o "$tmp" >/dev/null 2>&1 || { rm -f "$tmp" 2>/dev/null || true; return 0; }
+    fi
+    if [[ -s "$tmp" ]]; then
+        local orig_bytes=0 var_bytes=0
+        orig_bytes=$(wc -c < "$file" 2>/dev/null || echo 0)
+        var_bytes=$(wc -c < "$tmp" 2>/dev/null || echo 0)
+        if [[ "$var_bytes" -gt 0 && "$var_bytes" -lt "$orig_bytes" ]]; then
+            mv -f "$tmp" "$out" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+            return 0
+        fi
+    fi
+    rm -f "$tmp" 2>/dev/null || true
+}
+
+encode_avif() {
+    local file=$1
+    local out="${file}.avif"
+    if [[ -f "$out" && ! "$file" -nt "$out" ]]; then
+        return 0
+    fi
+    local tmp="${out}.tmp.$$.${RANDOM:-0}"
+    if [[ "$USE_IONICE" == "true" ]]; then
+        ionice -c2 -n7 nice -n 10 avifenc $AVIF_JOBS_ARG --min 20 --max 30 --speed "$AVIF_SPEED" "$file" "$tmp" >/dev/null 2>&1 || { rm -f "$tmp" 2>/dev/null || true; return 0; }
+    else
+        nice -n 10 avifenc $AVIF_JOBS_ARG --min 20 --max 30 --speed "$AVIF_SPEED" "$file" "$tmp" >/dev/null 2>&1 || { rm -f "$tmp" 2>/dev/null || true; return 0; }
+    fi
+    if [[ -s "$tmp" ]]; then
+        local orig_bytes=0 var_bytes=0
+        orig_bytes=$(wc -c < "$file" 2>/dev/null || echo 0)
+        var_bytes=$(wc -c < "$tmp" 2>/dev/null || echo 0)
+        if [[ "$var_bytes" -gt 0 && "$var_bytes" -lt "$orig_bytes" ]]; then
+            mv -f "$tmp" "$out" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+            return 0
+        fi
+    fi
+    rm -f "$tmp" 2>/dev/null || true
+}
+
+process_image_file() {
+    local file=$1
+    [[ -f "$file" ]] || return 0
+    if [[ "$PARALLEL_PER_FILE" == "true" ]]; then
+        encode_webp "$file" &
+        local p_webp=$!
+        encode_avif "$file" &
+        local p_avif=$!
+        wait "$p_webp" || true
+        wait "$p_avif" || true
+    else
+        [[ "$HAVE_WEBP" == "true" ]] && encode_webp "$file"
+        [[ "$HAVE_AVIF" == "true" ]] && encode_avif "$file"
+    fi
+}
+
+export -f encode_webp encode_avif process_image_file
 
 optimize_domain() {
     local domain=$1
     local root="/var/www/$domain/public/wp-content/uploads"
     [[ -d "$root" ]] || return 0
 
-    local have_webp="false"
-    local have_avif="false"
-    command -v cwebp >/dev/null 2>&1 && have_webp="true"
-    command -v avifenc >/dev/null 2>&1 && have_avif="true"
+    # Clean orphaned temporary files from interrupted prior runs
+    find "$root" -type f \( -name "*.webp.tmp.*" -o -name "*.avif.tmp.*" \) -mmin +60 -delete 2>/dev/null || true
 
-    if [[ "$have_webp" != "true" && "$have_avif" != "true" ]]; then
-        return 0
-    fi
-
-    local use_ionice="false"
-    command -v ionice >/dev/null 2>&1 && use_ionice="true"
-
-    find "$root" -type f \( -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.png" \) -print0 | while IFS= read -r -d '' file; do
-        if [[ "$have_webp" == "true" ]]; then
-            out="${file}.webp"
-            if [[ ! -f "$out" || "$file" -nt "$out" ]]; then
-                if [[ "$use_ionice" == "true" ]]; then
-                    ionice -c2 -n7 nice -n 10 cwebp -quiet -q 82 "$file" -o "$out" >/dev/null 2>&1 || true
-                else
-                    nice -n 10 cwebp -quiet -q 82 "$file" -o "$out" >/dev/null 2>&1 || true
-                fi
-            fi
-        fi
-        if [[ "$have_avif" == "true" ]]; then
-            out="${file}.avif"
-            if [[ ! -f "$out" || "$file" -nt "$out" ]]; then
-                if [[ "$use_ionice" == "true" ]]; then
-                    ionice -c2 -n7 nice -n 10 avifenc --min 20 --max 30 --speed 6 "$file" "$out" >/dev/null 2>&1 || true
-                else
-                    nice -n 10 avifenc --min 20 --max 30 --speed 6 "$file" "$out" >/dev/null 2>&1 || true
-                fi
-            fi
-        fi
-    done
+    find "$root" -type f \( -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.png" \) -print0 \
+        | xargs -0 -P "$OUTER_WORKERS" -n 1 bash -c 'process_image_file "$1"' _ || true
 }
 
 case "${1:-}" in
@@ -4526,6 +4629,7 @@ apply_auto_tuning() {
         write_nginx_http3_snippet
         write_nginx_image_optimization_map
         write_nginx_image_optimization_snippet
+        [[ "$ENABLE_IMAGE_OPTIMIZATION" == "true" ]] && write_image_optimizer_script || true
         write_nginx_rate_limits
         write_nginx_visibility_config
         nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
@@ -7105,6 +7209,7 @@ upgrade_existing_sites() {
     write_nginx_performance_snippet
     write_nginx_image_optimization_map
     write_nginx_image_optimization_snippet
+    [[ "$ENABLE_IMAGE_OPTIMIZATION" == "true" ]] && write_image_optimizer_script || true
 
     local domains
     domains=$(jq -r '.domains | keys[]' "$REGISTRY_FILE" 2>/dev/null || true)
@@ -8412,7 +8517,7 @@ Full Feature List:
   - Optional QUIC tuning + HTTP/3 HQ mode
   - Optional HTTP/3 auto-patch for all SSL vhosts
   - Optional CDN integration (per-site enable/disable, provider-agnostic)
-  - Optional image optimization (AVIF/WebP variants + cron)
+  - Parallel AVIF & WebP image optimization enabled by default (auto-scaled workers + cron)
   - Optional TCP BBR congestion control (kernel-dependent)
   - Source-built Nginx pinned by default (version: $NGINX_SOURCE_VERSION; HTTP/3/Brotli/Zstd)
   - Auto-tune engine with cron scheduling
@@ -8718,7 +8823,7 @@ optimize_images_for_site() {
         return 1
     fi
 
-    [[ -x "$IMAGE_OPTIMIZER_SCRIPT" ]] || write_image_optimizer_script
+    write_image_optimizer_script
     "$IMAGE_OPTIMIZER_SCRIPT" "$domain" || log_warn "Image optimization failed for $domain"
     log_success "Image optimization completed for $domain"
     return 0
@@ -8735,7 +8840,7 @@ optimize_images_all_sites() {
         return 1
     fi
 
-    [[ -x "$IMAGE_OPTIMIZER_SCRIPT" ]] || write_image_optimizer_script
+    write_image_optimizer_script
     "$IMAGE_OPTIMIZER_SCRIPT" --all || log_warn "Image optimization failed for one or more sites"
     log_success "Image optimization completed for all sites"
     return 0
@@ -9627,7 +9732,7 @@ reset_stack_files() {
     rm -f /etc/sysctl.d/99-wp-performance.conf 2>/dev/null || true
     rm -f /etc/fail2ban/jail.local 2>/dev/null || true
     rm -f "$CRON_WORDPRESS_FILE" "$CRON_BACKUP_FILE" "$AUTO_TUNE_CRON_FILE" "$CLOUDFLARE_CRON" "$IMAGE_OPTIMIZER_CRON_FILE" "$NGINX_AUTO_UPDATE_CRON" 2>/dev/null || true
-    rm -f "$CRON_RUNNER_SCRIPT" "$CRON_BACKUP_SCRIPT" "$AUTO_TUNE_SCRIPT" "$IMAGE_OPTIMIZER_SCRIPT" "$NGINX_AUTO_UPDATE_SCRIPT" /usr/local/bin/update-cloudflare-ips.sh 2>/dev/null || true
+    rm -f "$CRON_RUNNER_SCRIPT" "$CRON_BACKUP_SCRIPT" "$AUTO_TUNE_SCRIPT" "$IMAGE_OPTIMIZER_SCRIPT" "$NGINX_AUTO_UPDATE_SCRIPT" /usr/local/bin/update-cloudflare-ips.sh /run/dazestack-wp-image-optimize.lock 2>/dev/null || true
     rm -f "$NGINX_BUILD_STATE_FILE" 2>/dev/null || true
     rm -f "$CLI_WRAPPER" 2>/dev/null || true
     rm -f "$WP_CLI_BIN" 2>/dev/null || true

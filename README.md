@@ -185,6 +185,7 @@ DazeStack WP ships with multiple performance modules enabled and wired together 
 | Object cache | High-throughput Unix domain socket (`/run/redis/redis-server.sock`), per-site DB allocation (DB 1-63, DB 0 fallback) |
 | Compression | Origin dynamic defaults to Gzip (CDN-safe); static pre-compressed `.br` / `.zst` / `.gz` enabled via `sendfile` + optional origin dynamic toggles |
 | Header preservation | Dedicated `/etc/nginx/snippets/wordpress-security-headers.conf` & HTTP/3 `wordpress-http3-headers.conf` included inside `location` blocks so child `add_header` rules preserve HSTS, `Vary`, and `Alt-Svc` |
+| Image optimization | Parallel AVIF & WebP generation enabled by default (`ENABLE_IMAGE_OPTIMIZATION=true`, auto-scaled multi-core workers, atomic writes, `flock` concurrency guard) with Nginx `Accept` content negotiation |
 | Runtime sizing | Auto-calculated worker/process sizing + OPcache JIT tracing engine (64MB) for PHP 8.5/8.6 |
 | Kernel & Network tuning | Multi-gigabit sysctl buffers (16MB), BBRv3 / BBR, TCP Fast Open (RFC 7413), PMTU probing, idle persistence |
 | Modern Cryptography | Post-Quantum TLS 1.3 key exchange (`X25519MLKEM768`), OpenSSL 3.5/3.6 support, 8k low-latency SSL buffers |
@@ -249,7 +250,7 @@ Security baseline is applied through isolation, encryption, hardened defaults, a
 
 - CDN rewrite integration (`cdn-enable`, `cdn-disable`, `cdn-status`)
 - Cloudflare real-IP sync (`update-cloudflare-ips`)
-- AVIF/WebP generation (`optimize-images`)
+- Parallel AVIF/WebP generation enabled by default + on-demand (`optimize-images`)
 - Scheduled Nginx source auto-update workflows
 
 ## What Gets Installed (In Simple Words)
@@ -522,7 +523,7 @@ DazeStack WP is suitable for:
 | `cdn-disable` | Disables CDN rewrite route. | `sudo bash dazestack-wp.sh cdn-disable example.com` |
 | `cdn-status` | Shows CDN status for site. | `sudo bash dazestack-wp.sh cdn-status example.com` |
 | `update-cloudflare-ips` | Refreshes Cloudflare IP mappings. | `sudo bash dazestack-wp.sh update-cloudflare-ips` |
-| `optimize-images` | Generates AVIF/WebP for images. | `sudo bash dazestack-wp.sh optimize-images --all` |
+| `optimize-images` | Generates AVIF/WebP variants in parallel (enabled by default + nightly cron). | `sudo bash dazestack-wp.sh optimize-images --all` |
 
 ### Bulk Ingestion and WP-CLI Operations
 

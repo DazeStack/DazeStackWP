@@ -104,7 +104,7 @@ Invocation: `sudo bash dazestack-wp.sh <command> [args]` or, after `install-cli`
 | **menu** | Interactive TTY menu (28 actions). |
 | **nginx-auto-update** --enable\|--disable\|--run\|--status | Nginx source auto-update schedule. |
 | **nginx-source-build** &lt;version\|stable&gt; [--auto\|--no-auto] | Build Nginx from source (HTTP/3, Brotli, Zstd, cache purge). |
-| **optimize-images** [domain\|--all] | AVIF/WebP generation. |
+| **optimize-images** [domain\|--all] | Parallel AVIF/WebP generation (enabled by default). |
 | **protocol-check** [domain\|--all] | HTTP/2 and HTTP/3/QUIC readiness. |
 | **protocol-enforce** [domain\|--all] | Enforce protocol directives on SSL vhosts. |
 | **purge-old-backups**, **remove-old-backups** [days] | Remove backups older than N days. |
@@ -169,7 +169,7 @@ Invocation: `sudo bash dazestack-wp.sh <command> [args]` or, after `install-cli`
 - **Nginx source:** `ENABLE_NGINX_SOURCE_BUILD`, `NGINX_SOURCE_VERSION`, `ENABLE_CACHE_PURGE_MODULE`, `REQUIRE_CACHE_PURGE_MODULE`, `NGINX_CACHE_PURGE_REPO`, `NGINX_CACHE_PURGE_REPO_FALLBACK`.
 - **HTTP/3 & compression:** `ENABLE_HTTP3`, `ENABLE_BROTLI`, `ENABLE_ZSTD`, `ENABLE_HTTP3_FORCE_ALL`, `ENABLE_HTTP2_FORCE_ALL`.
 - **Security:** `ENABLE_SECURITY_HEADERS`, `ENABLE_CLOUDFLARE`.
-- **Tuning:** `ENABLE_AUTO_TUNE`, `AUTO_TUNE_CRON`, `ENABLE_SYSCTL_TUNING`, `ENABLE_BBR`.
+- **Tuning & Media:** `ENABLE_AUTO_TUNE`, `AUTO_TUNE_CRON`, `ENABLE_SYSCTL_TUNING`, `ENABLE_BBR`, `ENABLE_IMAGE_OPTIMIZATION` (default `true`), `IMAGE_OPTIMIZER_JOBS` (default `auto`), `IMAGE_OPTIMIZER_WEBP_QUALITY` (default `82`), `IMAGE_OPTIMIZER_AVIF_SPEED` (default `6`).
 - **Logging:** `LOG_LEVEL`, `LOG_FILE_OUTPUT_ENABLED`, `LOG_MAIN`, `LOG_DEBUG_FILE`.
 
 See top of `dazestack-wp.sh` (Section 1) for full list.
