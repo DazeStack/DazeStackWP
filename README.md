@@ -566,10 +566,12 @@ flowchart LR
 ## Important Paths
 
 - State and registries: `/var/lib/dazestack-wp/`
-- Logs: `/var/log/dazestack-wp/`
+- Logs: `/var/log/dazestack-wp/` and `/var/www/<domain>/logs/`
 - Backups: `/var/backups/dazestack-wp/`
 - Credentials: `/root/.dazestack-wp/`
 - Cloudflare recommendations: `/etc/dazestack-wp/cloudflare-recommended.txt`
+- Nginx catch-all & cache zones: `/etc/nginx/sites-available/00-default-catchall.conf`, `/etc/nginx/conf.d/00-rate-limits.conf`, `/etc/nginx/conf.d/10-cache-zones.conf`, `/etc/tmpfiles.d/nginx-cache.conf`
+- Fail2ban multi-site config: `/etc/fail2ban/jail.local`
 
 ## Documentation
 
@@ -658,12 +660,20 @@ The installer is modular by design and split into core sections plus executable 
 ```text
 .
 ├── dazestack-wp.sh
+├── AGENTS.md
+├── INDEX.md
 ├── README.md
 ├── QUICK-START-GUIDE.md
 ├── FAQ.md
 ├── SECURITY.md
 ├── CONTRIBUTING.md
 ├── CHANGELOG.md
+├── dazestack-wp-audit.md
+├── tests/
+├── debian/
+├── Formula/
+├── .graphifyignore
+├── .agents/
 ├── LICENSE
 ├── LICENSES/
 │   └── AGPL-3.0.txt

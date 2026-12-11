@@ -21,6 +21,8 @@ Thanks for contributing to DazeStack WP.
 
 When you change behavior, update as needed:
 
+- `AGENTS.md`
+- `INDEX.md`
 - `README.md`
 - `QUICK-START-GUIDE.md`
 - `FAQ.md`

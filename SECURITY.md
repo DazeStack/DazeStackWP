@@ -4,8 +4,8 @@
 
 | Version line | Status |
 | --- | --- |
-| 0.1.x | Supported |
-| 0.0.x | Legacy (upgrade to 0.1.x recommended) |
+| 0.1.x (Latest: `0.1.3`) | Supported |
+| 0.0.x | Legacy (upgrade to `0.1.3` recommended) |
 | pre-0.0.1 snapshots | Unsupported |
 
 ## Reporting a Vulnerability
@@ -36,11 +36,13 @@ Please do not open public issues for vulnerabilities before a fix is available.
 The installer includes:
 
 - Input validation for user-facing values (domain/email/user)
+- Per-site Linux user isolation (`wp_<pool>` with `nologin` shell, `0750` dirs, `0640` files, `0600` `wp-config.php`)
 - Encrypted credentials (`AES-256-CBC` + `PBKDF2`)
-- Encrypted scheduled database backups
+- Encrypted scheduled database and optional upload backups
 - Atomic registry locking for state updates
-- Nginx hardening and rate-limit defaults
-- UFW + fail2ban baseline controls
+- Nginx catch-all unknown-Host drop (`00-default-catchall.conf`), PHP-scoped rate limiting (`50r/s`), and Wordfence `/wp-content/wflogs/` denial
+- Redis Unix socket (`port 0`), `FLUSHALL` disabled, and group-scoped socket access
+- UFW + multi-site `fail2ban` (`backend = auto` monitoring both global and per-site Nginx error logs)
 - Cloudflare real-IP integration support
 
 ## Scope Notes

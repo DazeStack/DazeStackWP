@@ -1,9 +1,11 @@
 # DazeStack WP - Quick Start Guide
 
-Current script version: `0.1.2 (Core)`
-Documentation updated: December 7, 2026
+Current script version: `0.1.3 (Core)`
+Documentation updated: December 12, 2026
 
 This guide is the fastest path to deploy and validate DazeStack WP on Ubuntu 24.04+.
+
+Canonical local repository: `/Users/anumac/Library/CloudStorage/OneDrive-Personal/Work-Ash/Projects/Apps/DazeSTack WP` (also exposed on `PATH` when `dazestack-wp` is linked locally or installed via `.deb`).
 
 ## 1. Prerequisites
 
@@ -15,6 +17,14 @@ This guide is the fastest path to deploy and validate DazeStack WP on Ubuntu 24.
 
 ## 2. Install the Stack
 
+Option A — Debian / Ubuntu `.deb` package (recommended):
+```bash
+curl -fsSL https://github.com/DazeStack/DazeStackWP/releases/download/v0.1.3/dazestack-wp_0.1.3_all.deb -o dazestack-wp.deb
+sudo apt install -y ./dazestack-wp.deb
+sudo dazestack-wp
+```
+
+Option B — Single script install:
 ```bash
 chmod +x dazestack-wp.sh
 sudo bash dazestack-wp.sh
@@ -66,16 +76,25 @@ sudo bash dazestack-wp.sh show-credentials example.com
 # List sites
 sudo bash dazestack-wp.sh list-sites
 
+# Upgrade existing sites to latest v0.1.3 Nginx/PHP/Redis/cron templates
+sudo bash dazestack-wp.sh upgrade-sites
+
+# Rebalance per-site isolated PHP-FPM pools (auto switches dynamic -> ondemand at 3+ sites)
+sudo bash dazestack-wp.sh rebalance-pools
+
 # Upgrade PHP runtime in-place (e.g., to 8.6)
 sudo bash dazestack-wp.sh upgrade-php 8.6
 
-# Re-apply adaptive tuning
+# Re-apply adaptive tuning (checksum-guards MariaDB restarts)
 sudo bash dazestack-wp.sh auto-tune
 
 # Cache diagnostics and multi-tier flush
 sudo bash dazestack-wp.sh cache-status --all
 sudo bash dazestack-wp.sh cache-deep-check example.com
 sudo bash dazestack-wp.sh flush-cache --all
+
+# Bulk WP-CLI ingestion (suppresses archive cache purge floods)
+sudo bash dazestack-wp.sh wp-bulk-run example.com cron event run --due-now
 
 # Compression state
 sudo bash dazestack-wp.sh compression-status
@@ -128,6 +147,8 @@ tail -f /var/log/dazestack-wp/debug.log
 
 ## 10. Optional CLI Wrapper
 
+`.deb` installations install `/usr/sbin/dazestack-wp` and link `/usr/local/sbin/dazestack-wp -> /usr/sbin/dazestack-wp`. For standalone script installs, create the CLI wrapper:
+
 ```bash
 sudo bash dazestack-wp.sh install-cli
 dazestack-wp help
@@ -135,7 +156,7 @@ dazestack-wp help
 
 ## 11. Backup Basics
 
-Backups are encrypted DB dumps in `/var/backups/dazestack-wp/`.
+Backups store AES-256-CBC encrypted database dumps (all `wp_*` databases) in `/var/backups/dazestack-wp/`. Set `BACKUP_INCLUDE_FILES=true` to also archive each site's `wp-content/uploads` directory with live-file tolerance (`--warning=no-file-changed`).
 
 Manual retention cleanup:
 

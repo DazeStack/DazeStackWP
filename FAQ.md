@@ -34,11 +34,7 @@ sudo bash dazestack-wp.sh show-credentials example.com
 ```
 
 ## 6) What gets backed up?
-Encrypted database dumps (not full site file backups) at:
-
-```text
-/var/backups/dazestack-wp/
-```
+AES-256-CBC encrypted database dumps for all `wp_*` databases at `/var/backups/dazestack-wp/`. When `BACKUP_INCLUDE_FILES=true` is set, encrypted `tar.gz` archives of each site's `wp-content/uploads` directory are also created (tolerating benign live-file changes via `tar --warning=no-file-changed`).
 
 ## 7) How do I enable SSL later?
 After DNS is live:
@@ -82,7 +78,7 @@ REQUIRE_CACHE_PURGE_MODULE=true \
 NGINX_CACHE_PURGE_REPO=https://github.com/nginx-modules/ngx_cache_purge.git \
 NGINX_CACHE_PURGE_REF=master \
 LOG_FILE_OUTPUT_ENABLED=true \
-bash dazestack-wp.sh nginx-source-build 1.28.2 --auto
+bash dazestack-wp.sh nginx-source-build 1.30.8 --auto
 ```
 
 ## 13) I got `PIPESTATUS[1]: unbound variable`. What does it mean?
@@ -147,5 +143,13 @@ DazeStack WP uses a dual-license open-core model:
 
 - AGPLv3 open-source path (see `LICENSE` and `LICENSES/AGPL-3.0.txt`)
 - Commercial license path (see `COMMERCIAL_LICENSE.md`)
+
+## 21) How does v0.1.3 isolate and scale multiple WordPress sites on one VPS?
+- **Per-site OS user isolation (`ENABLE_SITE_USER_ISOLATION=true`):** Each site runs under its own `nologin` Linux user `wp_<pool>` (`0750` directories, `0640` files, `0600` `wp-config.php`), with `www-data` added to `wp_<pool>` and `wp_<pool>` added to `redis`. `ENABLE_OPEN_BASEDIR` defaults to `false` so PHP's `realpath_cache_size = 16M` stays fast without cross-site file access.
+- **Adaptive FPM & memory tuning:** `PHP_PM_MODE=auto` switches pools from `dynamic` (1–2 sites) to `ondemand` (2x burst ceiling) at `3+` sites; `PHP_MAX_INPUT_VARS` defaults to `5000`; MariaDB reserves `30%` RAM for InnoDB (>2 GB hosts) with `utf8mb4_unicode_520_ci`; Redis uses `allkeys-lfu` eviction with `WP_REDIS_SELECTIVE_FLUSH=true`; and WP-Cron runs in parallel (`xargs -P 4`) via `wp cron event run --due-now`.
+
+## 22) How does FastCGI cache handle ads/marketing URLs, 404s, Wordfence, and unknown Hosts?
+- `FASTCGI_ALLOW_MARKETING_QUERY_CACHE=true` strips tracking-only parameters (`utm_*`, `fbclid`, `gclid`, `gbraid`, `wbraid`, `msclkid`, `_ga`, `_gl`, `mc_cid`, `mc_eid`, `ref`, `source`) from the microcache key (`$dazestack_cache_uri`), while search/WooCommerce query parameters still bypass cache.
+- `FASTCGI_CACHE_TTL_404` defaults to `30s`; `/wp-content/wflogs/` is blocked; rate limiting (`50r/s`, `burst=60`) is scoped inside `location ~ \.php$`; unknown Hosts are dropped by `/etc/nginx/sites-available/00-default-catchall.conf`; and Fail2ban Nginx jails use `backend = auto` over both `/var/log/nginx/error.log` and `/var/www/*/logs/error.log`.
 
 Trademark and branding usage rules are documented in `TRADEMARK.md`.

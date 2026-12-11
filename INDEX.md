@@ -21,7 +21,7 @@ Quick reference for navigating the codebase, commands, and documentation.
 
 | File | Purpose |
 |------|--------|
-| **dazestack-wp.sh** | Main installer and CLI (~10.4k lines). Single entry point for install, site ops, cache, Nginx source build, backups, etc. |
+| **dazestack-wp.sh** | Main installer and CLI (~11k lines). Single entry point for install, site ops, cache, Nginx source build, backups, etc. |
 | **AGENTS.md** | Canonical agent & engineering memory (invariants, multi-site architecture, verification commands). |
 | **.agents/** | Project-scoped Graphify Antigravity skill, `always_on` rule, and workflow. |
 | **.graphifyignore** | Excludes binary artifacts (`.deb`, `pkg_temp/`) and `graphify-out/` from Graphify scans. |
@@ -49,19 +49,19 @@ The script is organized in **13 sections**. Approximate line ranges:
 
 | Section | Lines (approx) | Responsibility |
 |---------|----------------|----------------|
-| **SECTION 1** | 27–256 | Core config: branding, paths, dirs, feature flags, Redis/PHP/Nginx/Cloudflare defaults, log levels. |
-| **SECTION 2** | 257–399 | Security: `check_root`, credential dir setup, redaction/sanitization helpers. |
-| **SECTION 3** | 400–711 | Input validation: domain, email, admin user; sanitization. |
-| **SECTION 4** | 712–831 | Encryption and credentials: master/backup keys, encrypt/decrypt, credential read/write. |
-| **SECTION 5** | 832–898 | Atomic locking for registry/state (e.g. domain registry). |
-| **SECTION 6** | 899–977 | Rollback and error recovery; trap and cleanup. |
-| **SECTION 7** | 978–1252 | Registry: domain registry (JSON), Redis DB allocator, site list/lookup. |
-| **SECTION 8** | 1253–1416 | Resource calculator: RAM/CPU, PHP-FPM pool sizing, MySQL/Redis/Nginx tuning. |
-| **SECTION 9** | 1417–1504 | MySQL socket detection (multi-method). |
-| **SECTION 10** | 1505–4624 | Pre-flight: OS, network, dependencies; phase runner; full install flow. |
-| **SECTION 11** | 4625–5652 | Installation phases (see §5 below). |
-| **SECTION 12** | 5653–7309 | Site management: create/delete site, SSL, CDN, credentials, backups, cache, images, upgrade-sites. |
-| **SECTION 13** | 7310–end | Main entry: `main()`, command dispatch (`case "$1"`), interactive menu. |
+| **SECTION 1** | 32–281 | Core config: branding, paths, dirs, feature flags, Redis/PHP/Nginx/Cloudflare/multi-site defaults, log levels. |
+| **SECTION 2** | 282–423 | Security: `check_root`, credential dir setup, redaction/sanitization helpers. |
+| **SECTION 3** | 424–771 | Input validation: domain, email, admin user; sanitization. |
+| **SECTION 4** | 772–891 | Encryption and credentials: master/backup keys, encrypt/decrypt, credential read/write. |
+| **SECTION 5** | 892–958 | Atomic locking for registry/state (e.g. domain registry). |
+| **SECTION 6** | 959–1042 | Rollback and error recovery; trap and cleanup. |
+| **SECTION 7** | 1043–1347 | Registry: domain registry (JSON), Redis DB allocator, site list/lookup. |
+| **SECTION 8** | 1348–1546 | Resource calculator: RAM/CPU, PHP-FPM/OPcache sizing, MySQL/Redis/Nginx tuning. |
+| **SECTION 9** | 1547–1634 | MySQL socket detection (multi-method). |
+| **SECTION 10** | 1635–5078 | Pre-flight, helpers, Nginx/PHP/MariaDB templates, per-site OS user isolation, pool rebalancing. |
+| **SECTION 11** | 5079–6467 | Installation phases (see §5 below). |
+| **SECTION 12** | 6468–8632 | Site management: create/delete site, SSL, CDN, credentials, backups, cache, images, upgrade-php, upgrade-sites. |
+| **SECTION 13** | 8633–end | Main entry: `main()`, command dispatch (`case "$1"`), interactive menu. |
 
 **Entry points:**
 
@@ -159,16 +159,22 @@ Invocation: `sudo bash dazestack-wp.sh <command> [args]` or, after `install-cli`
 | /var/backups/dazestack-wp/ | Encrypted DB backups. |
 | /root/.dazestack-wp/ | Encrypted credentials; master/backup keys. |
 | /etc/dazestack-wp/ | Config (e.g. cloudflare-recommended.txt). |
-| /var/www/ | Site document roots. |
+| /var/www/ | Site document roots (`wp_<pool>` owned when `ENABLE_SITE_USER_ISOLATION=true`). |
+| /etc/nginx/sites-available/00-default-catchall.conf | Unknown-Host / direct-IP blocker (`444` HTTP, `ssl_reject_handshake on` HTTPS). |
+| /etc/nginx/conf.d/00-rate-limits.conf | Global `wp_login`/`wp_general` zones and scheme-gated HSTS/Alt-Svc maps. |
+| /etc/nginx/conf.d/10-cache-zones.conf | FastCGI microcache (`128m` zone), bypass maps, and marketing query normalization. |
+| /etc/tmpfiles.d/nginx-cache.conf | Persistent `/var/cache/nginx/microcache` declaration across maintenance/reboots. |
+| /etc/fail2ban/jail.local | SSH (`systemd`) and multi-site Nginx HTTP auth/rate-limit jails (`backend = auto`). |
 | /usr/sbin/dazestack-wp | Binary installed by Debian package (`.deb` / `debian/rules`). |
-| /usr/local/sbin/dazestack-wp | Standalone CLI wrapper installed via `install-cli`. |
+| /usr/local/sbin/dazestack-wp | Standalone CLI wrapper installed via `install-cli` (or symlink from `.deb`). |
 
 ---
 
 ## 7. Key environment / feature flags (selection)
 
-- **PHP:** `PHP_TARGET_VERSION` (default 8.6 via Sury; override `8.5` for Ubuntu 26.04 native).
-- **Database & Cache:** `ENABLE_MARIADB_OFFICIAL_REPO` (default `true`), `MARIADB_TARGET_VERSION` (default `12.3`), `ENABLE_REDIS_OFFICIAL_REPO` (default `true` for `packages.redis.io/deb` Redis 8.x).
+- **PHP & Isolation:** `PHP_TARGET_VERSION` (default `8.6` via Sury; override `8.5` for Ubuntu 26.04 native), `ENABLE_SITE_USER_ISOLATION` (default `true`), `ENABLE_OPEN_BASEDIR` (default `false`), `PHP_PM_MODE` (default `auto`), `PHP_MAX_INPUT_VARS` (default `5000`).
+- **Database & Cache:** `ENABLE_MARIADB_OFFICIAL_REPO` (default `true`), `MARIADB_TARGET_VERSION` (default `12.3`), `ENABLE_REDIS_OFFICIAL_REPO` (default `true` for `packages.redis.io/deb` Redis 8.x), `ENABLE_REDIS_ACL` (default `false`).
+- **FastCGI Microcache & Nginx Auto-Update:** `FASTCGI_CACHE_TTL` (default `10m`), `FASTCGI_CACHE_TTL_404` (default `30s`), `FASTCGI_ALLOW_MARKETING_QUERY_CACHE` (default `true`), `ENABLE_NGINX_AUTO_UPDATE` (default `false`).
 - **Nginx source:** `ENABLE_NGINX_SOURCE_BUILD`, `NGINX_SOURCE_VERSION`, `ENABLE_CACHE_PURGE_MODULE`, `REQUIRE_CACHE_PURGE_MODULE`, `NGINX_CACHE_PURGE_REPO`, `NGINX_CACHE_PURGE_REPO_FALLBACK`.
 - **HTTP/3 & compression:** `ENABLE_HTTP3`, `ENABLE_BROTLI`, `ENABLE_ZSTD`, `ENABLE_HTTP3_FORCE_ALL`, `ENABLE_HTTP2_FORCE_ALL`.
 - **Security:** `ENABLE_SECURITY_HEADERS`, `ENABLE_CLOUDFLARE`.

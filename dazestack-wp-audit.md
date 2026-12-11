@@ -18,7 +18,14 @@ Current posture:
 
 Recommended status: **Production-ready** for high-traffic WordPress & WooCommerce deployments on Ubuntu 24.04 / 26.04 LTS.
 
-## What Changed Recently (v0.1.2 Hardening & Cross-Project Optimizations)
+## What Changed Recently (v0.1.3 Multi-Site & Heavy-Workload Hardening)
+
+- **True Per-Site OS User Isolation & `realpath_cache` Restoration**: Added `resolve_site_user()`, `ensure_site_system_user()`, `remove_site_system_user()`, and `apply_site_filesystem_permissions()` so each site runs under `wp_<pool>` (`0750` dirs, `0640` files, `0600` `wp-config.php`), grants `www-data` static read access and `wp_<pool>` Redis socket access, runs `run_wp_cli()` as the site owner, and omits `open_basedir` by default (`ENABLE_OPEN_BASEDIR=false`) to keep `realpath_cache_size = 16M` fast.
+- **Adaptive Multi-Site Sizing & Heavy Plugin Compatibility**: `PHP_PM_MODE=auto` switches to `pm = ondemand` (2x burst ceiling) at `3+` sites, `rebalance_php_pools()` fixes subshell piping (`< <(jq ...)`), `PHP_MAX_INPUT_VARS` defaults to `5000`, MariaDB reserves `30%` RAM for InnoDB (>2 GB hosts) with `utf8mb4_unicode_520_ci` and `tmp_table_size`/`table_open_cache` tuning, OPcache scales dynamically (`128`/`256`/`512` MB), and Redis uses `allkeys-lfu` + `WP_REDIS_SELECTIVE_FLUSH=true` with `FLUSHALL` disabled.
+- **Nginx Multi-Vhost, Cache & Rate-Limit Hardening**: Added scheme-gated HSTS/Alt-Svc maps (`$dazestack_hsts_header`, `$dazestack_alt_svc_*`), `00-default-catchall.conf` unknown-Host rejection (`444` / `ssl_reject_handshake on`), PHP-scoped `50r/s` (`burst=60`) rate limits, `/wp-login.php` `burst=5`, Wordfence `/wp-content/wflogs/` deny shield, `30s` `404` cache TTL, and marketing query normalization (`$dazestack_cache_uri`).
+- **Operations, Fail2ban & Cron Resilience**: Configured `backend = auto` on Fail2ban Nginx jails over `/var/log/nginx/error.log` and `/var/www/*/logs/error.log`, parallel `wp cron event run --due-now` (`xargs -0 -P 4`), checksum-guarded MariaDB restarts in `apply_auto_tuning()`, live-file-tolerant upload backups (`--warning=no-file-changed`), and `ENABLE_NGINX_AUTO_UPDATE=false` default.
+
+## Earlier Release Baseline (v0.1.2 Hardening & Cross-Project Optimizations)
 
 - **PHP 8.6, MariaDB 12.3 LTS, Redis 8.x, OpenSSL 3.6.5 & Nginx 1.30.8 Defaults + In-Place `upgrade-php` Migration**: Upgraded default `PHP_TARGET_VERSION` to `8.6` via `packages.sury.org/php/` (DEB822, supporting both Ubuntu 24.04 `noble` and Ubuntu 26.04 `resolute`), preserved native `8.5` fallback, configured `update-alternatives`, added `upgrade-php [version]`, updated MariaDB default to `12.3` LTS (`ENABLE_MARIADB_OFFICIAL_REPO=true`), standardized Redis `8.x` to DEB822 (`redis.sources` with `Release` probe + `supervised auto`), capped `resolve_latest_openssl_ref()` to OpenSSL `3.5.x/3.6.x` (`openssl-3.6.5` fallback), and updated Nginx (`1.30.8`) and Zstd (`v1.6.0`) fallbacks.
 - **Parallel AVIF & WebP Optimization & Multi-Vhost Standardization**: Upgraded default AVIF/WebP image optimization (`ENABLE_IMAGE_OPTIMIZATION=true`) to multi-core parallel conversion (`xargs -P`, concurrent per-file WebP+AVIF, `avifenc -j 1`, `flock` lock, atomic `.tmp` size-checked swaps, `wordpress-http3-headers.conf` in `wordpress-images.conf`, automatic refresh on `upgrade-sites`/`auto-tune`); symlinked `/usr/local/sbin/dazestack-wp -> /usr/sbin/dazestack-wp` on `.deb` installs + dynamic cron CLI resolution, standardized `update_vhost_image_optimization()`, `cache_status_for_site()`, and `delete_site()` on `find_vhost_files_for_domain()`, and added `curl` timeouts across downloaders.
@@ -81,9 +88,9 @@ sudo bash dazestack-wp.sh cache-purge-check
 | Cache purge module confidence | Not explicit | Dedicated readiness check + standard `fastcgi_cache_purge` syntax wired |
 | Multi-tenant Redis scalability | Limited to 15 sites | Dynamically scales with `REDIS_MAX_DBS` (default 64) + DB 0 fallback |
 | Headless CLI automation | Interactivity blocks | Non-interactive `--force` flag supported for `delete-site` |
-| WordPress Cron privilege | Root execution hazard | Executed strictly under unprivileged `www-data` |
+| WordPress Cron privilege | Root execution hazard | Parallel `wp cron event run --due-now` (`xargs -P 4`) run strictly under each site's owning user (`wp_<pool>` / `www-data`) |
 | SSL canonical redirect | Loop risk (`ERR_TOO_MANY_REDIRECTS`) | Automated WP `siteurl`/`home` HTTPS synchronization via WP-CLI |
-| Fail2ban on Ubuntu 24.04 | Missing auth.log startup crash | `backend = systemd` configured |
+| Fail2ban on Ubuntu 24.04/26.04 | Missing auth.log / silent per-site logs | `backend = systemd` for `[sshd]` + `backend = auto` across `/var/log/nginx/error.log` & `/var/www/*/logs/error.log` |
 | FastCGI microcache reload | Browser reload bypasses cache | `max-age=0` bypass removed; cache served reliably |
 | Cloudflare Real-IP updates | Blanking risk on curl timeout | IP presence verification guard before config commit |
 | Stale Certbot renewals | Orphaned renewal errors on deleted sites | `certbot delete` integrated into `delete-site` |
