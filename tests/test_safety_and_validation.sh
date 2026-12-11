@@ -95,6 +95,31 @@ else
     ((fail_count++))
 fi
 
+# 6. Multi-site isolation, pool scaling & resource hardening defaults
+assert_true "Default ENABLE_NGINX_AUTO_UPDATE is false" '[[ "$ENABLE_NGINX_AUTO_UPDATE" == "false" ]]'
+assert_true "Default FASTCGI_CACHE_TTL_404 is 30s" '[[ "$FASTCGI_CACHE_TTL_404" == "30s" ]]'
+assert_true "Default FASTCGI_ALLOW_MARKETING_QUERY_CACHE is true" '[[ "$FASTCGI_ALLOW_MARKETING_QUERY_CACHE" == "true" ]]'
+assert_true "Default ENABLE_SITE_USER_ISOLATION is true" '[[ "$ENABLE_SITE_USER_ISOLATION" == "true" ]]'
+assert_true "Default PHP_MAX_INPUT_VARS is >= 5000" '[[ "$PHP_MAX_INPUT_VARS" -ge 5000 ]]'
+
+iso_user=$(resolve_site_user "very_long_multi_site_domain_example_organization_com")
+if [[ ${#iso_user} -le 32 && "$iso_user" == wp_* ]]; then
+    echo -e "[\033[0;32mPASS\033[0m] resolve_site_user bounded <= 32 chars: $iso_user"
+    ((pass_count++))
+else
+    echo -e "[\033[0;31mFAIL\033[0m] resolve_site_user invalid: '$iso_user'"
+    ((fail_count++))
+fi
+
+read -r p_max p_start p_min p_spare_max < <(PHP_MAX_CHILDREN=12 calculate_pool_limits 4)
+if [[ "$p_max" -eq 6 && "$p_start" -ge 1 && "$p_spare_max" -gt "$p_min" ]]; then
+    echo -e "[\033[0;32mPASS\033[0m] calculate_pool_limits 4-site burst scaling: max=$p_max"
+    ((pass_count++))
+else
+    echo -e "[\033[0;31mFAIL\033[0m] calculate_pool_limits unexpected: max=$p_max start=$p_start min=$p_min spare=$p_spare_max"
+    ((fail_count++))
+fi
+
 echo "Test summary: $pass_count passed, $fail_count failed"
 if [[ $fail_count -gt 0 ]]; then
     exit 1

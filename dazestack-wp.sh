@@ -15,7 +15,7 @@ if [[ -z "${BASH_VERSINFO[0]:-}" ]] || [[ "${BASH_VERSINFO[0]:-0}" -lt 4 ]]; the
 fi
 
 ################################################################################
-# DazeStack WP v0.1.2
+# DazeStack WP v0.1.3
 # Tagline: Laze while your WordPress stack builds itself.
 # Series: DazeStack - tools that let you laze while the code does the work.
 # Description: Production-ready, fully automated WordPress LEMP platform with per-site
@@ -37,7 +37,7 @@ INSTALLER_NAME="DazeStack WP"
 INSTALLER_TAGLINE="Laze while your WordPress stack builds itself."
 INSTALLER_SERIES="DazeStack"
 INSTALLER_DESCRIPTION="Production-ready, fully automated WordPress LEMP platform. The idea was to automate and make it full fledged as much as possible."
-INSTALLER_VERSION="0.1.2"
+INSTALLER_VERSION="0.1.3"
 INSTALLER_EDITION="Core"
 INSTALLER_AUTHOR="Ashish Dungdung"
 INSTALLER_WEBSITE="https://ashishdungdung.com"
@@ -68,7 +68,7 @@ AUTO_TUNE_CRON_FILE="/etc/cron.d/dazestack-wp-autotune"
 NGINX_AUTO_UPDATE_SCRIPT="/usr/local/bin/dazestack-wp-nginx-auto.sh"
 NGINX_AUTO_UPDATE_CRON="/etc/cron.d/dazestack-wp-nginx-auto"
 NGINX_AUTO_UPDATE_SCHEDULE=${NGINX_AUTO_UPDATE_SCHEDULE:-"25 4 * * 1"}
-ENABLE_NGINX_AUTO_UPDATE=${ENABLE_NGINX_AUTO_UPDATE:-true}
+ENABLE_NGINX_AUTO_UPDATE=${ENABLE_NGINX_AUTO_UPDATE:-false}
 CRON_RUNNER_SCRIPT="/usr/local/bin/dazestack-wp-crons.sh"
 CRON_BACKUP_SCRIPT="/usr/local/bin/dazestack-wp-backups.sh"
 CRON_WORDPRESS_FILE="/etc/cron.d/dazestack-wp-cron"
@@ -94,7 +94,11 @@ ENABLE_SECURITY_HEADERS=${ENABLE_SECURITY_HEADERS:-true}
 ENABLE_REDIS_PERSISTENCE=${ENABLE_REDIS_PERSISTENCE:-false}
 ENABLE_AGGRESSIVE_CLEANUP=${ENABLE_AGGRESSIVE_CLEANUP:-false}
 PHP_TARGET_VERSION=${PHP_TARGET_VERSION:-"8.6"}
-ENABLE_REDIS_ACL=${ENABLE_REDIS_ACL:-true}
+ENABLE_REDIS_ACL=${ENABLE_REDIS_ACL:-false}
+ENABLE_SITE_USER_ISOLATION=${ENABLE_SITE_USER_ISOLATION:-true}
+ENABLE_OPEN_BASEDIR=${ENABLE_OPEN_BASEDIR:-false}
+PHP_PM_MODE=${PHP_PM_MODE:-"auto"}
+PHP_MAX_INPUT_VARS=${PHP_MAX_INPUT_VARS:-5000}
 BACKUP_INCLUDE_FILES=${BACKUP_INCLUDE_FILES:-false}
 # Capture whether compression flags/levels were explicitly supplied by the caller
 _ENV_SET_DYNAMIC_BROTLI="${ENABLE_DYNAMIC_BROTLI+true}"
@@ -124,9 +128,10 @@ ENABLE_CLOUDFLARE=${ENABLE_CLOUDFLARE:-true}
 REQUIRE_OPCACHE=${REQUIRE_OPCACHE:-false}
 ENABLE_NGINX_HELPER=${ENABLE_NGINX_HELPER:-true}
 FASTCGI_CACHE_TTL=${FASTCGI_CACHE_TTL:-"10m"}
-FASTCGI_CACHE_TTL_404=${FASTCGI_CACHE_TTL_404:-"10m"}
+FASTCGI_CACHE_TTL_404=${FASTCGI_CACHE_TTL_404:-"30s"}
 FASTCGI_CACHE_INACTIVE=${FASTCGI_CACHE_INACTIVE:-"60m"}
 FASTCGI_SKIP_QUERY_STRING=${FASTCGI_SKIP_QUERY_STRING:-true}
+FASTCGI_ALLOW_MARKETING_QUERY_CACHE=${FASTCGI_ALLOW_MARKETING_QUERY_CACHE:-true}
 FASTCGI_CACHE_BYPASS_AUTHORIZATION=${FASTCGI_CACHE_BYPASS_AUTHORIZATION:-true}
 FASTCGI_CACHE_BACKGROUND_UPDATE=${FASTCGI_CACHE_BACKGROUND_UPDATE:-true}
 FASTCGI_CACHE_REVALIDATE=${FASTCGI_CACHE_REVALIDATE:-true}
@@ -1382,9 +1387,9 @@ calculate_system_resources() {
     # We use conservative estimates to prevent OOM
     # ========================================================================
     
-    # Reserve memory for system, MySQL, Redis, Nginx (dynamic for low-memory systems)
+    # Reserve memory for system, MySQL, Redis, Nginx (dynamic multi-site friendly ratios)
     local system_reserved_mb=512
-    local mysql_reserved_mb=$((SYSTEM_RAM_MB * 50 / 100))  # 50% for MySQL
+    local mysql_reserved_mb=$((SYSTEM_RAM_MB * 30 / 100))  # 30% for MySQL
     local redis_reserved_mb=$((SYSTEM_RAM_MB * 10 / 100))  # 10% for Redis
     local nginx_reserved_mb=100
     
@@ -1400,6 +1405,7 @@ calculate_system_resources() {
         redis_reserved_mb=128
         nginx_reserved_mb=64
     fi
+    [[ $redis_reserved_mb -gt 1024 ]] && redis_reserved_mb=1024
     
     local total_reserved_mb=$((system_reserved_mb + mysql_reserved_mb + redis_reserved_mb + nginx_reserved_mb))
     local php_available_mb=$((SYSTEM_RAM_MB - total_reserved_mb))
@@ -1410,7 +1416,7 @@ calculate_system_resources() {
         php_available_mb=128
     fi
     
-    # REALISTIC PHP process size (WordPress + WooCommerce average)
+    # REALISTIC PHP process size (WordPress + WooCommerce/Elementor multi-site average)
     local php_process_size=80  # Base: 80MB per child process
     
     # Adjust process size based on available memory (larger sites can use more)
@@ -1426,6 +1432,29 @@ calculate_system_resources() {
     else
         php_process_size=128
         PHP_MEMORY_LIMIT="512M"
+    fi
+
+    # Shared PHP OPcache & JIT sizing (scaled by RAM for multi-site hosting)
+    if [[ $SYSTEM_RAM_MB -le 2048 ]]; then
+        PHP_OPCACHE_MEMORY=128
+        PHP_OPCACHE_INTERNED_STRINGS=16
+        PHP_OPCACHE_MAX_FILES=20000
+    elif [[ $SYSTEM_RAM_MB -le 8192 ]]; then
+        PHP_OPCACHE_MEMORY=256
+        PHP_OPCACHE_INTERNED_STRINGS=32
+        PHP_OPCACHE_MAX_FILES=50000
+    else
+        PHP_OPCACHE_MEMORY=512
+        PHP_OPCACHE_INTERNED_STRINGS=64
+        PHP_OPCACHE_MAX_FILES=100000
+    fi
+
+    if [[ $SYSTEM_RAM_MB -le 1024 ]]; then
+        PHP_OPCACHE_JIT_BUFFER="32M"
+    elif [[ $SYSTEM_RAM_MB -le 4096 ]]; then
+        PHP_OPCACHE_JIT_BUFFER="64M"
+    else
+        PHP_OPCACHE_JIT_BUFFER="128M"
     fi
     
     # Calculate max children with safety margin (80% of available)
@@ -1456,11 +1485,21 @@ calculate_system_resources() {
     
     if [[ $SYSTEM_RAM_MB -le 2048 ]]; then
         MYSQL_BUFFER_POOL_INSTANCES=1
+        MYSQL_MAX_CONNECTIONS=100
+        MYSQL_TMP_TABLE_SIZE="32M"
+        MYSQL_TABLE_OPEN_CACHE=1024
     elif [[ $SYSTEM_RAM_MB -le 8192 ]]; then
         MYSQL_BUFFER_POOL_INSTANCES=2
+        MYSQL_MAX_CONNECTIONS=150
+        MYSQL_TMP_TABLE_SIZE="64M"
+        MYSQL_TABLE_OPEN_CACHE=2048
     else
         MYSQL_BUFFER_POOL_INSTANCES=4
+        MYSQL_MAX_CONNECTIONS=250
+        MYSQL_TMP_TABLE_SIZE="128M"
+        MYSQL_TABLE_OPEN_CACHE=4096
     fi
+    MYSQL_MAX_HEAP_TABLE_SIZE="$MYSQL_TMP_TABLE_SIZE"
     
     # Redis configuration
     REDIS_MEMORY="${redis_reserved_mb}mb"
@@ -1479,21 +1518,25 @@ calculate_system_resources() {
     # Cache sizing based on disk
     local disk_total_mb=$(df -m / | awk 'NR==2 {print $2}')
     if [[ $disk_total_mb -lt 20000 ]]; then
-        NGINX_CACHE_MAX_SIZE="256m"
+        NGINX_CACHE_MAX_SIZE="512m"
+    elif [[ $disk_total_mb -lt 80000 ]]; then
+        NGINX_CACHE_MAX_SIZE="2g"
     else
-        NGINX_CACHE_MAX_SIZE="1g"
+        NGINX_CACHE_MAX_SIZE="4g"
     fi
     
     # Export all variables
     export SYSTEM_RAM_GB SYSTEM_RAM_MB SYSTEM_CPU_CORES
     export PHP_MAX_CHILDREN PHP_START_SERVERS PHP_MIN_SPARE PHP_MAX_SPARE
-    export PHP_MEMORY_LIMIT MYSQL_INNODB_BUFFER MYSQL_LOG_FILE_SIZE MYSQL_BUFFER_POOL_INSTANCES
+    export PHP_MEMORY_LIMIT PHP_OPCACHE_MEMORY PHP_OPCACHE_INTERNED_STRINGS PHP_OPCACHE_MAX_FILES PHP_OPCACHE_JIT_BUFFER
+    export MYSQL_INNODB_BUFFER MYSQL_LOG_FILE_SIZE MYSQL_BUFFER_POOL_INSTANCES
+    export MYSQL_MAX_CONNECTIONS MYSQL_TMP_TABLE_SIZE MYSQL_MAX_HEAP_TABLE_SIZE MYSQL_TABLE_OPEN_CACHE
     export REDIS_MEMORY NGINX_WORKER_PROCESSES NGINX_WORKER_CONNECTIONS NGINX_CACHE_MAX_SIZE
     
     # Log resource allocation
     log_info "Resource Allocation:"
-    log_info "  PHP: ${php_available_mb}MB (max_children=$PHP_MAX_CHILDREN, process_size=${php_process_size}MB, memory_limit=$PHP_MEMORY_LIMIT)"
-    log_info "  MySQL: $MYSQL_INNODB_BUFFER buffer, $MYSQL_LOG_FILE_SIZE log, instances=$MYSQL_BUFFER_POOL_INSTANCES"
+    log_info "  PHP: ${php_available_mb}MB (max_children=$PHP_MAX_CHILDREN, process_size=${php_process_size}MB, memory_limit=$PHP_MEMORY_LIMIT, opcache=${PHP_OPCACHE_MEMORY}M)"
+    log_info "  MySQL: $MYSQL_INNODB_BUFFER buffer, $MYSQL_LOG_FILE_SIZE log, instances=$MYSQL_BUFFER_POOL_INSTANCES, max_conn=$MYSQL_MAX_CONNECTIONS"
     log_info "  Redis: $REDIS_MEMORY"
     log_info "  Nginx: $NGINX_WORKER_PROCESSES workers, $NGINX_WORKER_CONNECTIONS connections, cache_max=$NGINX_CACHE_MAX_SIZE"
     
@@ -2240,7 +2283,7 @@ ensure_wp_cli() {
 
 ensure_wp_cli_cache() {
     mkdir -p "$WP_CLI_CACHE_DIR"
-    chmod 775 "$WP_CLI_CACHE_DIR" 2>/dev/null || true
+    chmod 1777 "$WP_CLI_CACHE_DIR" 2>/dev/null || true
     if id -u www-data &>/dev/null; then
         chown www-data:www-data "$WP_CLI_CACHE_DIR" 2>/dev/null || true
     fi
@@ -2251,10 +2294,19 @@ run_wp_cli() {
     shift
 
     ensure_wp_cli_cache
-    
-    if id -u www-data &>/dev/null; then
+
+    local run_user="www-data"
+    if [[ -e "$path" ]]; then
+        local owner_user=""
+        owner_user=$(stat -c '%U' "$path" 2>/dev/null || true)
+        if [[ -n "$owner_user" && "$owner_user" != "root" && "$owner_user" != "UNKNOWN" ]] && id -u "$owner_user" &>/dev/null; then
+            run_user="$owner_user"
+        fi
+    fi
+
+    if id -u "$run_user" &>/dev/null; then
         if command -v sudo &>/dev/null; then
-            sudo -u www-data -H env WP_CLI_CACHE_DIR="$WP_CLI_CACHE_DIR" "$WP_CLI_BIN" --path="$path" "$@"
+            sudo -u "$run_user" -H env WP_CLI_CACHE_DIR="$WP_CLI_CACHE_DIR" "$WP_CLI_BIN" --path="$path" "$@"
             return $?
         else
             local args=()
@@ -2262,7 +2314,7 @@ run_wp_cli() {
             for arg in "$@"; do
                 args+=("$(printf '%q' "$arg")")
             done
-            su -s /bin/bash www-data -c "WP_CLI_CACHE_DIR=\"$WP_CLI_CACHE_DIR\" \"$WP_CLI_BIN\" --path=\"$path\" ${args[*]}"
+            su -s /bin/bash "$run_user" -c "WP_CLI_CACHE_DIR=\"$WP_CLI_CACHE_DIR\" \"$WP_CLI_BIN\" --path=\"$path\" ${args[*]}"
             return $?
         fi
     fi
@@ -2609,11 +2661,11 @@ write_nginx_http3_alt_svc_snippet() {
     mkdir -p /etc/nginx/snippets
     if [[ "$active" == "true" ]]; then
         {
-            echo "# HTTP/3 Alt-Svc headers (included inside location blocks with add_header on HTTP/3 vhosts)"
-            echo "add_header Alt-Svc 'h3=\":443\"; ma=86400' always;"
-            echo "add_header Alt-Svc 'h3-29=\":443\"; ma=86400' always;"
+            echo "# HTTP/3 Alt-Svc headers (scheme-gated via \$dazestack_alt_svc_* maps)"
+            echo "add_header Alt-Svc \$dazestack_alt_svc_h3 always;"
+            echo "add_header Alt-Svc \$dazestack_alt_svc_h3_29 always;"
             if [[ "${ENABLE_HTTP3_HQ:-false}" == "true" ]]; then
-                echo "add_header Alt-Svc 'hq-29=\":443\"; ma=86400' always;"
+                echo "add_header Alt-Svc \$dazestack_alt_svc_hq always;"
             fi
         } > /etc/nginx/snippets/wordpress-http3-headers.conf
     else
@@ -2637,7 +2689,7 @@ NGINX_SECHDR_OFF
 
     cat > /etc/nginx/snippets/wordpress-security-headers.conf <<'NGINX_SECHDR'
 # Security Headers (included in server{} and location{} blocks with add_header to preserve Nginx header inheritance)
-add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
+add_header Strict-Transport-Security $dazestack_hsts_header always;
 add_header X-Frame-Options "SAMEORIGIN" always;
 add_header X-Content-Type-Options "nosniff" always;
 add_header X-XSS-Protection "1; mode=block" always;
@@ -2645,6 +2697,38 @@ add_header Referrer-Policy "strict-origin-when-cross-origin" always;
 add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
 add_header Vary "Accept-Encoding" always;
 NGINX_SECHDR
+}
+
+write_nginx_default_catchall() {
+    local nginx_ver=""
+    local supports_ssl_reject="false"
+    nginx_ver=$(nginx -v 2>&1 | sed -nE 's|.*nginx/([0-9]+\.[0-9]+\.[0-9]+).*|\1|p' | head -n1 || true)
+    if [[ -n "$nginx_ver" ]] && command -v sort >/dev/null 2>&1; then
+        if [[ "$(printf '%s\n%s\n' "1.19.4" "$nginx_ver" | sort -V | head -n1)" == "1.19.4" ]]; then
+            supports_ssl_reject="true"
+        fi
+    fi
+
+    mkdir -p /etc/nginx/sites-available /etc/nginx/sites-enabled
+    {
+        echo "# Default catch-all server block (drops unknown/direct-IP traffic)"
+        echo "server {"
+        echo "    listen 80 default_server;"
+        echo "    listen [::]:80 default_server;"
+        echo "    server_name _;"
+        echo "    return 444;"
+        echo "}"
+        if [[ "$supports_ssl_reject" == "true" ]]; then
+            echo ""
+            echo "server {"
+            echo "    listen 443 ssl default_server;"
+            echo "    listen [::]:443 ssl default_server;"
+            echo "    server_name _;"
+            echo "    ssl_reject_handshake on;"
+            echo "}"
+        fi
+    } > /etc/nginx/sites-available/00-default-catchall.conf
+    ln -sf /etc/nginx/sites-available/00-default-catchall.conf /etc/nginx/sites-enabled/00-default-catchall.conf
 }
 
 write_nginx_security_snippet() {
@@ -2797,9 +2881,30 @@ NGINX_TLS_EARLY
 
 write_nginx_rate_limits() {
     cat > /etc/nginx/conf.d/00-rate-limits.conf <<'NGINX_RATELIMIT'
-# Rate limiting zones
+# Scheme-gated security/HTTP3 response header maps (empty on plain HTTP so Nginx omits HSTS/Alt-Svc)
+map $https $dazestack_hsts_header {
+    default "";
+    "on" "max-age=31536000; includeSubDomains; preload";
+}
+
+map $https $dazestack_alt_svc_h3 {
+    default "";
+    "on" "h3=\":443\"; ma=86400";
+}
+
+map $https $dazestack_alt_svc_h3_29 {
+    default "";
+    "on" "h3-29=\":443\"; ma=86400";
+}
+
+map $https $dazestack_alt_svc_hq {
+    default "";
+    "on" "hq-29=\":443\"; ma=86400";
+}
+
+# Rate limiting zones (sized for Elementor/WP-Admin/multi-site asset & REST bursts)
 limit_req_zone $binary_remote_addr zone=wp_login:10m rate=5r/m;
-limit_req_zone $binary_remote_addr zone=wp_general:10m rate=30r/s;
+limit_req_zone $binary_remote_addr zone=wp_general:10m rate=50r/s;
 limit_req_status 429;
 NGINX_RATELIMIT
 }
@@ -3103,9 +3208,11 @@ write_microcache_config() {
     if [[ -z "$cache_max_size" ]]; then
         disk_total_mb=$(df -m / 2>/dev/null | awk 'NR==2 {print $2}')
         if [[ "$disk_total_mb" =~ ^[0-9]+$ ]] && [[ "$disk_total_mb" -lt 20000 ]]; then
-            cache_max_size="256m"
+            cache_max_size="512m"
+        elif [[ "$disk_total_mb" =~ ^[0-9]+$ ]] && [[ "$disk_total_mb" -lt 80000 ]]; then
+            cache_max_size="2g"
         else
-            cache_max_size="1g"
+            cache_max_size="4g"
         fi
     fi
     NGINX_CACHE_MAX_SIZE="$cache_max_size"
@@ -3124,44 +3231,75 @@ EOF
         fi
     fi
 
-    cat > /etc/nginx/conf.d/10-cache-zones.conf <<'NGINX_CACHE'
+    local args_map_block=""
+    if [[ "${FASTCGI_ALLOW_MARKETING_QUERY_CACHE:-true}" == "true" ]]; then
+        args_map_block='# Normalize marketing/ad tracking query strings so paid-traffic hits serve warm cache
+map $args $is_marketing_only_args {
+    default 0;
+    "" 1;
+    ~*^((utm_[a-zA-Z0-9_]+|fbclid|gclid|gbraid|wbraid|msclkid|_ga|_gl|mc_cid|mc_eid|ref|source)(=[^&]*)?(&|$))+$ 1;
+}
+
+map "$is_marketing_only_args:$args" $skip_cache_args {
+    default CACHE_SKIP_ARGS;
+    ~^1: 0;
+    ~^0:$ 0;
+}
+
+map $is_marketing_only_args $dazestack_cache_uri {
+    default $request_uri;
+    1 $uri;
+}'
+    else
+        args_map_block='map $args $skip_cache_args {
+    default CACHE_SKIP_ARGS;
+    "" 0;
+}
+
+map $request_uri $dazestack_cache_uri {
+    default $request_uri;
+}'
+    fi
+
+    cat > /etc/nginx/conf.d/10-cache-zones.conf <<NGINX_CACHE
 # FastCGI micro-cache zones
 fastcgi_cache_path /var/cache/nginx/microcache 
     levels=1:2 
-    keys_zone=wordpress_cache:100m 
+    keys_zone=wordpress_cache:128m 
     max_size=CACHE_MAX_SIZE 
     inactive=CACHE_INACTIVE 
     use_temp_path=off;
 
-# Keep cache key aligned with purge key logic.
-# GET/HEAD are cached, so request method is omitted from the key.
-fastcgi_cache_key "$scheme$host$request_uri";
+$args_map_block
+
+# Keep cache key aligned with purge key logic (marketing query params normalized cleanly).
+fastcgi_cache_key "\$scheme\$host\$dazestack_cache_uri";
 fastcgi_cache_use_stale updating error timeout invalid_header http_500 http_503;
 fastcgi_cache_lock on;
 fastcgi_cache_lock_timeout 5s;
 fastcgi_cache_background_update CACHE_BACKGROUND_UPDATE;
 fastcgi_cache_revalidate CACHE_REVALIDATE;
 
-map $http_cookie $skip_cache_cookie {
+map \$http_cookie \$skip_cache_cookie {
     default 0;
     ~*wordpress_logged_in 1;
     ~*wordpress_sec 1;
-    ~*wordpress_logged_in_ 1;
     ~*comment_author 1;
     ~*wp_postpass 1;
     ~*wp-postpass_ 1;
     ~*woocommerce_items_in_cart 1;
     ~*woocommerce_cart_hash 1;
     ~*wp_woocommerce_session_ 1;
+    ~*wordfence_verifiedHuman 1;
 }
 
-map $request_method $skip_cache_method {
+map \$request_method \$skip_cache_method {
     default 1;
     GET 0;
     HEAD 0;
 }
 
-map $request_uri $skip_cache_uri {
+map \$request_uri \$skip_cache_uri {
     default 0;
     ~*/wp-admin/ 1;
     ~*/wp-login.php 1;
@@ -3177,29 +3315,24 @@ map $request_uri $skip_cache_uri {
     ~*xmlrpc.php 1;
 }
 
-map $http_authorization $skip_cache_auth {
+map \$http_authorization \$skip_cache_auth {
     default CACHE_SKIP_AUTH;
     "" 0;
 }
 
-map $args $skip_cache_args {
-    default CACHE_SKIP_ARGS;
-    "" 0;
-}
-
-map $http_cache_control $skip_cache_cache_control {
+map \$http_cache_control \$skip_cache_cache_control {
     default 0;
     ~*no-cache|no-store 1;
 }
 
-map $http_pragma $skip_cache_pragma {
+map \$http_pragma \$skip_cache_pragma {
     default 0;
     ~*no-cache 1;
 }
 
 # Prevent FastCGI cache poisoning/session leaks when upstream sets auth/session/cart cookies
 # while still allowing fastcgi_ignore_headers Set-Cookie to cache benign tracking/pref cookies.
-map $upstream_http_set_cookie $skip_cache_set_cookie {
+map \$upstream_http_set_cookie \$skip_cache_set_cookie {
     default 0;
     ~*wordpress_logged_in 1;
     ~*wordpress_sec 1;
@@ -3211,7 +3344,7 @@ map $upstream_http_set_cookie $skip_cache_set_cookie {
     ~*PHPSESSID 1;
 }
 
-map "$skip_cache_cookie$skip_cache_method$skip_cache_uri$skip_cache_auth$skip_cache_args$skip_cache_cache_control$skip_cache_pragma" $skip_cache_request {
+map "\$skip_cache_cookie\$skip_cache_method\$skip_cache_uri\$skip_cache_auth\$skip_cache_args\$skip_cache_cache_control\$skip_cache_pragma" \$skip_cache_request {
     default 1;
     "0000000" 0;
 }
@@ -3233,20 +3366,23 @@ write_php_tuning() {
 memory_limit = $PHP_MEMORY_LIMIT
 max_execution_time = 300
 max_input_time = 300
+max_input_vars = ${PHP_MAX_INPUT_VARS:-5000}
 post_max_size = 100M
 upload_max_filesize = 100M
 expose_php = Off
 cgi.fix_pathinfo = 0
-; OPcache production configuration
+realpath_cache_size = 16M
+realpath_cache_ttl = 300
+; OPcache production configuration (sized for multi-site hosting)
 opcache.enable = 1
 opcache.enable_cli = 0
-opcache.memory_consumption = 128
-opcache.interned_strings_buffer = 16
-opcache.max_accelerated_files = 10000
+opcache.memory_consumption = ${PHP_OPCACHE_MEMORY:-256}
+opcache.interned_strings_buffer = ${PHP_OPCACHE_INTERNED_STRINGS:-32}
+opcache.max_accelerated_files = ${PHP_OPCACHE_MAX_FILES:-50000}
 opcache.revalidate_freq = 60
 opcache.save_comments = 1
 opcache.jit = tracing
-opcache.jit_buffer_size = 64M
+opcache.jit_buffer_size = ${PHP_OPCACHE_JIT_BUFFER:-64M}
 PHP_INI
     cp /etc/php/${version}/fpm/conf.d/99-wordpress.ini /etc/php/${version}/cli/conf.d/99-wordpress.ini 2>/dev/null || true
 }
@@ -3257,23 +3393,30 @@ write_mariadb_tuning() {
 # Disable binary logging for performance (not a replica)
 skip-log-bin = 1
 
-# Network
+# Network & multi-site concurrency
 bind-address = 127.0.0.1
 port = 3306
-max_connections = 200
+max_connections = ${MYSQL_MAX_CONNECTIONS:-150}
 max_allowed_packet = 64M
+wait_timeout = 120
+interactive_timeout = 120
+tmp_table_size = ${MYSQL_TMP_TABLE_SIZE:-64M}
+max_heap_table_size = ${MYSQL_MAX_HEAP_TABLE_SIZE:-64M}
+table_open_cache = ${MYSQL_TABLE_OPEN_CACHE:-2048}
+table_definition_cache = 1024
 
 # InnoDB
 default-storage-engine = InnoDB
 innodb_buffer_pool_size = $MYSQL_INNODB_BUFFER
 innodb_buffer_pool_instances = $MYSQL_BUFFER_POOL_INSTANCES
+innodb_log_file_size = ${MYSQL_LOG_FILE_SIZE:-128M}
 innodb_flush_log_at_trx_commit = 2
 innodb_flush_method = O_DIRECT
 innodb_file_per_table = 1
 
 # Character Set
 character_set_server = utf8mb4
-collation_server = utf8mb4_unicode_ci
+collation_server = utf8mb4_unicode_520_ci
 
 # Security
 local_infile = 0
@@ -4600,7 +4743,7 @@ run_nginx_auto_update() {
         fi
         detect_nginx_compression_features
         record_nginx_build_state "source" "$latest" "success" "auto-update"
-        systemctl restart nginx >/dev/null 2>&1 || true
+        systemctl reload nginx >/dev/null 2>&1 || systemctl restart nginx >/dev/null 2>&1 || true
         log_success "Auto-update completed (Nginx $latest)"
         return 0
     fi
@@ -4632,25 +4775,27 @@ apply_auto_tuning() {
         [[ "$ENABLE_IMAGE_OPTIMIZATION" == "true" ]] && write_image_optimizer_script || true
         write_nginx_rate_limits
         write_nginx_visibility_config
+        write_nginx_default_catchall
+        write_microcache_config
         nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
     fi
 
     if [[ -n "$PHP_VERSION" ]]; then
         write_php_tuning "$PHP_VERSION"
-        systemctl reload php${PHP_VERSION}-fpm >/dev/null 2>&1 || true
     fi
 
     if systemctl is-active --quiet mariadb 2>/dev/null; then
+        local cnf="/etc/mysql/mariadb.conf.d/99-wordpress-perf.cnf"
+        local prev_hash="" next_hash=""
+        [[ -f "$cnf" ]] && prev_hash=$(sha256sum "$cnf" 2>/dev/null | awk '{print $1}' || true)
         write_mariadb_tuning
-        systemctl restart mariadb >/dev/null 2>&1 || true
+        [[ -f "$cnf" ]] && next_hash=$(sha256sum "$cnf" 2>/dev/null | awk '{print $1}' || true)
+        if [[ -z "$prev_hash" || "$prev_hash" != "$next_hash" ]]; then
+            systemctl restart mariadb >/dev/null 2>&1 || true
+        fi
     fi
 
     apply_sysctl_tuning
-
-    if [[ -d /etc/nginx ]]; then
-        write_microcache_config
-        nginx -t >/dev/null 2>&1 && systemctl reload nginx >/dev/null 2>&1 || true
-    fi
     rebalance_php_pools || true
     log_success "Auto-tune completed"
 }
@@ -4665,12 +4810,112 @@ get_total_sites() {
     echo "$total"
 }
 
+resolve_site_user() {
+    local pool_name=$1
+    if [[ "${ENABLE_SITE_USER_ISOLATION:-true}" != "true" ]] || ! command -v useradd >/dev/null 2>&1; then
+        echo "www-data"
+        return 0
+    fi
+    local clean="${pool_name,,}"
+    clean="${clean//[^a-z0-9_]/_}"
+    clean="${clean#wp_}"
+    local candidate="wp_${clean}"
+    if [[ ${#candidate} -gt 32 ]]; then
+        local hash=""
+        hash=$(printf '%s' "$pool_name" | sha256sum 2>/dev/null | cut -c1-4 || printf '%s' "$pool_name" | cksum | awk '{print substr($1,1,4)}')
+        candidate="${candidate:0:27}_${hash}"
+    fi
+    echo "$candidate"
+}
+
+ensure_site_system_user() {
+    local site_user=$1
+    [[ -z "$site_user" || "$site_user" == "www-data" || "$site_user" == "root" ]] && return 0
+
+    if ! id -u "$site_user" >/dev/null 2>&1; then
+        if command -v useradd >/dev/null 2>&1; then
+            useradd --system --home-dir "$SITES_DIR" --no-create-home --shell /usr/sbin/nologin --user-group "$site_user" >/dev/null 2>&1 || return 1
+        elif command -v adduser >/dev/null 2>&1; then
+            adduser --system --home "$SITES_DIR" --no-create-home --shell /usr/sbin/nologin --group "$site_user" >/dev/null 2>&1 || return 1
+        else
+            return 1
+        fi
+    fi
+
+    if id -u www-data >/dev/null 2>&1 && getent group "$site_user" >/dev/null 2>&1; then
+        usermod -a -G "$site_user" www-data >/dev/null 2>&1 || true
+    fi
+    if getent group redis >/dev/null 2>&1; then
+        usermod -a -G redis "$site_user" >/dev/null 2>&1 || true
+    fi
+    return 0
+}
+
+remove_site_system_user() {
+    local pool_name=$1
+    [[ -z "$pool_name" || "$pool_name" == "null" ]] && return 0
+    local site_user
+    site_user=$(resolve_site_user "$pool_name")
+    [[ -z "$site_user" || "$site_user" == "www-data" || "$site_user" == "root" ]] && return 0
+    [[ "$site_user" == wp_* ]] || return 0
+
+    if id -u "$site_user" >/dev/null 2>&1; then
+        if command -v gpasswd >/dev/null 2>&1; then
+            gpasswd -d www-data "$site_user" >/dev/null 2>&1 || true
+        fi
+        userdel "$site_user" >/dev/null 2>&1 || true
+    fi
+    if getent group "$site_user" >/dev/null 2>&1 && command -v groupdel >/dev/null 2>&1; then
+        groupdel "$site_user" >/dev/null 2>&1 || true
+    fi
+    return 0
+}
+
+apply_site_filesystem_permissions() {
+    local site_dir=$1
+    local site_user=$2
+    [[ -d "$site_dir" ]] || return 0
+
+    if [[ "$site_user" == "www-data" ]]; then
+        chown -R www-data:www-data "$site_dir" 2>/dev/null || true
+        find "$site_dir/public" -type d -exec chmod 755 {} + 2>/dev/null || true
+        find "$site_dir/public" -type f -exec chmod 644 {} + 2>/dev/null || true
+        chmod 640 "$site_dir/public/wp-config.php" 2>/dev/null || true
+        chmod 750 "$site_dir/logs" "$site_dir/backups" "$site_dir/tmp" 2>/dev/null || true
+    else
+        local current_owner=""
+        current_owner=$(stat -c '%U:%G' "$site_dir/public" 2>/dev/null || true)
+        if [[ "$current_owner" != "${site_user}:${site_user}" ]]; then
+            chown -R "${site_user}:${site_user}" "$site_dir" 2>/dev/null || true
+        fi
+        chmod 0750 "$site_dir" 2>/dev/null || true
+        chmod 0750 "$site_dir/public" "$site_dir/logs" 2>/dev/null || true
+        chmod 0700 "$site_dir/backups" "$site_dir/tmp" 2>/dev/null || true
+        if [[ "$current_owner" != "${site_user}:${site_user}" ]]; then
+            find "$site_dir/public" -type d -exec chmod 750 {} + 2>/dev/null || true
+            find "$site_dir/public" -type f -exec chmod 640 {} + 2>/dev/null || true
+        fi
+        [[ -f "$site_dir/public/wp-config.php" ]] && chmod 600 "$site_dir/public/wp-config.php" 2>/dev/null || true
+    fi
+}
+
 calculate_pool_limits() {
     local total_sites=$1
     [[ $total_sites -lt 1 ]] && total_sites=1
     
-    local site_max_children=$((PHP_MAX_CHILDREN / total_sites))
-    [[ $site_max_children -lt 2 ]] && site_max_children=2
+    local effective_budget=$PHP_MAX_CHILDREN
+    if [[ $total_sites -ge 3 && "${PHP_PM_MODE:-auto}" != "dynamic" ]]; then
+        # Ondemand multi-site burst budget: dormant sites release idle workers after 10s
+        effective_budget=$((PHP_MAX_CHILDREN * 2))
+    fi
+
+    local site_max_children=$((effective_budget / total_sites))
+    if [[ $total_sites -ge 3 ]]; then
+        [[ $site_max_children -lt 3 ]] && site_max_children=3
+    else
+        [[ $site_max_children -lt 2 ]] && site_max_children=2
+    fi
+    [[ $site_max_children -gt $PHP_MAX_CHILDREN ]] && site_max_children=$PHP_MAX_CHILDREN
     
     local site_start=$((site_max_children / 3))
     [[ $site_start -lt 1 ]] && site_start=1
@@ -4692,36 +4937,68 @@ write_php_pool_config() {
     local site_start=$5
     local site_min=$6
     local site_max=$7
+    local total_sites=${8:-1}
     local php_socket="/run/php/php${PHP_VERSION}-${pool_name}.sock"
-    
-    cat > "/etc/php/${PHP_VERSION}/fpm/pool.d/${pool_name}.conf" <<POOL_CONFIG
-[$pool_name]
-user = www-data
-group = www-data
 
-listen = $php_socket
-listen.owner = www-data
-listen.group = www-data
-listen.mode = 0660
+    local site_user="www-data"
+    site_user=$(resolve_site_user "$pool_name")
+    if ! ensure_site_system_user "$site_user"; then
+        site_user="www-data"
+    fi
 
-pm = dynamic
+    local pm_mode="${PHP_PM_MODE:-auto}"
+    if [[ "$pm_mode" == "auto" ]]; then
+        if [[ $total_sites -ge 3 ]]; then
+            pm_mode="ondemand"
+        else
+            pm_mode="dynamic"
+        fi
+    fi
+
+    local pm_block=""
+    if [[ "$pm_mode" == "ondemand" ]]; then
+        pm_block="pm = ondemand
+pm.max_children = $site_max_children
+pm.process_idle_timeout = 10s
+pm.max_requests = 500"
+    else
+        pm_block="pm = dynamic
 pm.max_children = $site_max_children
 pm.start_servers = $site_start
 pm.min_spare_servers = $site_min
 pm.max_spare_servers = $site_max
 pm.process_idle_timeout = 10s
-pm.max_requests = 500
+pm.max_requests = 500"
+    fi
+
+    local open_basedir_line="; open_basedir omitted when per-site OS user isolation is active (preserves PHP realpath_cache)"
+    if [[ "$site_user" == "www-data" || "${ENABLE_OPEN_BASEDIR:-false}" == "true" ]]; then
+        open_basedir_line="php_admin_value[open_basedir] = $site_dir/public:$site_tmp:/tmp:/usr/share/php"
+    fi
+    
+    cat > "/etc/php/${PHP_VERSION}/fpm/pool.d/${pool_name}.conf" <<POOL_CONFIG
+[$pool_name]
+user = $site_user
+group = $site_user
+
+listen = $php_socket
+listen.owner = www-data
+listen.group = $site_user
+listen.mode = 0660
+
+$pm_block
 
 ; Security (allow override via PHP_DISABLE_FUNCTIONS)
 php_admin_value[disable_functions] = $PHP_DISABLE_FUNCTIONS
-php_admin_value[open_basedir] = $site_dir/public:$site_tmp:/tmp:/usr/share/php
+$open_basedir_line
 php_admin_value[sys_temp_dir] = $site_tmp
 php_admin_value[upload_tmp_dir] = $site_tmp
 
-; Performance
+; Performance & heavy builder compatibility (Elementor, TablePress, WooCommerce)
 php_admin_value[memory_limit] = $PHP_MEMORY_LIMIT
 php_admin_value[max_execution_time] = 300
 php_admin_value[max_input_time] = 300
+php_admin_value[max_input_vars] = ${PHP_MAX_INPUT_VARS:-5000}
 php_admin_value[upload_max_filesize] = 100M
 php_admin_value[post_max_size] = 100M
 
@@ -4781,14 +5058,18 @@ rebalance_php_pools() {
     
     read -r site_max_children site_start site_min site_max < <(calculate_pool_limits "$total_sites")
     
-    jq -r '.domains | to_entries[] | "\(.key) \(.value.php_pool)"' "$registry" 2>/dev/null | while read -r domain pool_name; do
-        [[ -z "$domain" ]] && continue
+    while read -r domain pool_name; do
+        [[ -z "$domain" || -z "$pool_name" || "$pool_name" == "null" ]] && continue
         local site_dir="$SITES_DIR/$domain"
         local site_tmp="$site_dir/tmp"
         if [[ -d "$site_dir" ]]; then
-            write_php_pool_config "$pool_name" "$site_dir" "$site_tmp" "$site_max_children" "$site_start" "$site_min" "$site_max"
+            write_php_pool_config "$pool_name" "$site_dir" "$site_tmp" "$site_max_children" "$site_start" "$site_min" "$site_max" "$total_sites"
+            local site_user=""
+            site_user=$(resolve_site_user "$pool_name")
+            ensure_site_system_user "$site_user" || site_user="www-data"
+            apply_site_filesystem_permissions "$site_dir" "$site_user"
         fi
-    done
+    done < <(jq -r '.domains | to_entries[] | "\(.key) \(.value.php_pool)"' "$registry" 2>/dev/null)
     
     systemctl reload php${PHP_VERSION}-fpm 2>/dev/null || true
     log_success "Rebalanced PHP-FPM pools across $total_sites sites"
@@ -5100,6 +5381,7 @@ phase_nginx() {
     write_nginx_image_optimization_snippet
     write_nginx_rate_limits
     write_nginx_visibility_config
+    write_nginx_default_catchall
     install_image_optimization_cron
     
     # Cloudflare integration
@@ -5292,9 +5574,9 @@ phase_redis() {
     
     # SECURE Redis configuration (Unix domain socket only, TCP disabled)
     cat > /etc/redis/redis.conf <<REDIS_CONFIG
-# Memory
+# Memory (LFU favors hot object cache entries under multi-site load)
 maxmemory $REDIS_MEMORY
-maxmemory-policy allkeys-lru
+maxmemory-policy allkeys-lfu
 lazyfree-lazy-eviction yes
 
 # Databases
@@ -5302,6 +5584,7 @@ databases $REDIS_MAX_DBS
 
 # Security & Socket (Zero TCP latency, Unix socket only)
 requirepass $REDIS_PASSWORD
+rename-command FLUSHALL ""
 port 0
 
 # Unix Socket (high performance local communication)
@@ -5477,45 +5760,66 @@ EOF
     PHASE_CURRENT=10
 }
 
-phase_wordpress_cron() {
-    log_section "Phase 11: WordPress Cron System"
-    set_log_context "Phase-11" "Cron"
-    
+write_wordpress_cron_script() {
     cat > "$CRON_RUNNER_SCRIPT" <<'WP_CRON'
 #!/bin/bash
 set -euo pipefail
 
 LOCK_FILE="/var/run/dazestack-wp-cron.lock"
-LOCK_FD=200
 MAX_RUNTIME=600  # 10 minutes max
+PARALLEL_JOBS="${WP_CRON_PARALLEL:-4}"
+REGISTRY="/var/lib/dazestack-wp/state/domain-registry.json"
+WP_CLI="/usr/local/bin/wp"
+export WP_CLI_CACHE_DIR="/var/cache/dazestack-wp/wp-cli"
 
 # Atomic locking
 exec 200>"$LOCK_FILE"
 flock -n 200 || exit 0
-
-# Set timeout
 trap 'flock -u 200 2>/dev/null || true; exec 200>&- 2>/dev/null || true' EXIT
-timeout $MAX_RUNTIME bash -c '
-registry="/var/lib/dazestack-wp/state/domain-registry.json"
-[[ ! -f "$registry" ]] && exit 0
 
-domains=$(jq -r ".domains | keys[]" "$registry" 2>/dev/null || echo "")
+[[ ! -f "$REGISTRY" ]] && exit 0
 
-for domain in $domains; do
-    wp_root="/var/www/$domain/public"
-    [[ ! -d "$wp_root" ]] && continue
-    
-    if [[ -f "$wp_root/wp-cron.php" ]]; then
-        # Verify syntax and execute strictly as www-data in site root to prevent privilege escalation and context loss
-        if php -l "$wp_root/wp-cron.php" >/dev/null 2>&1; then
-            timeout 120 su -s /bin/bash www-data -c "cd '$wp_root' && php '$wp_root/wp-cron.php'" >/dev/null 2>&1 || true
-        fi
+mkdir -p "$WP_CLI_CACHE_DIR"
+chmod 1777 "$WP_CLI_CACHE_DIR" 2>/dev/null || true
+
+run_single_site_cron() {
+    local domain="$1"
+    local wp_root="/var/www/${domain}/public"
+    [[ -d "$wp_root" && -f "$wp_root/wp-config.php" ]] || return 0
+
+    local run_user="www-data"
+    local owner_user=""
+    owner_user=$(stat -c '%U' "$wp_root" 2>/dev/null || true)
+    if [[ -n "$owner_user" && "$owner_user" != "root" && "$owner_user" != "UNKNOWN" ]] && id -u "$owner_user" >/dev/null 2>&1; then
+        run_user="$owner_user"
     fi
-done
-' || true
+
+    if [[ -f "$wp_root/wp-cron.php" ]]; then
+        php -l "$wp_root/wp-cron.php" >/dev/null 2>&1 || return 0
+    fi
+
+    if [[ -x "$WP_CLI" ]]; then
+        timeout 120 su -s /bin/bash "$run_user" -c "export WP_CLI_CACHE_DIR='$WP_CLI_CACHE_DIR'; cd '$wp_root' && '$WP_CLI' cron event run --due-now --quiet" >/dev/null 2>&1 || true
+    elif [[ -f "$wp_root/wp-cron.php" ]]; then
+        timeout 120 su -s /bin/bash "$run_user" -c "cd '$wp_root' && php '$wp_root/wp-cron.php'" >/dev/null 2>&1 || true
+    fi
+}
+export -f run_single_site_cron
+export WP_CLI
+
+timeout "$MAX_RUNTIME" bash -c '
+    jq -r ".domains | keys[]" "$1" 2>/dev/null | tr "\n" "\0" | xargs -0 -r -n 1 -P "$2" bash -c "run_single_site_cron \"\$1\"" _
+' _ "$REGISTRY" "$PARALLEL_JOBS" || true
 WP_CRON
 
     chmod +x "$CRON_RUNNER_SCRIPT"
+}
+
+phase_wordpress_cron() {
+    log_section "Phase 11: WordPress Cron System"
+    set_log_context "Phase-11" "Cron"
+    
+    write_wordpress_cron_script
     
     cat > "$CRON_WORDPRESS_FILE" <<WP_CRON_JOB
 */5 * * * * root $CRON_RUNNER_SCRIPT >/dev/null 2>&1
@@ -5525,7 +5829,7 @@ WP_CRON_JOB
 
     install_auto_tune_cron
     
-    log_success "Cron system configured with security checks"
+    log_success "Cron system configured with parallel execution and security checks"
     PHASE_CURRENT=11
 }
 
@@ -5720,13 +6024,15 @@ if [[ "${BACKUP_INCLUDE_FILES:-false}" == "true" && -d "/var/www" ]]; then
             timestamp=$(date +%Y%m%d-%H%M%S)
             file_backup="$BACKUP_DIR/${site_name}-uploads-${timestamp}.tar.gz"
             file_enc="${file_backup}.enc"
-            if tar -czf "$file_backup" -C "$site_dir/public/wp-content" uploads 2>/dev/null; then
+            tar_rc=0
+            tar --warning=no-file-changed -czf "$file_backup" -C "$site_dir/public/wp-content" uploads 2>/dev/null || tar_rc=$?
+            if [[ $tar_rc -eq 0 || $tar_rc -eq 1 ]] && [[ -s "$file_backup" ]]; then
                 if [[ -f "$BACKUP_KEY" ]]; then
                     if openssl enc -aes-256-cbc -salt -pbkdf2 -iter 100000 \
                         -in "$file_backup" \
                         -out "$file_enc" \
                         -pass file:"$BACKUP_KEY" 2>/dev/null; then
-                        shred -u -n 3 "$file_backup" 2>/dev/null
+                        shred -u -n 3 "$file_backup" 2>/dev/null || rm -f "$file_backup" 2>/dev/null
                         chmod 400 "$file_enc"
                         log "Uploads backup created and encrypted: $site_name"
                     else
@@ -5737,6 +6043,9 @@ if [[ "${BACKUP_INCLUDE_FILES:-false}" == "true" && -d "/var/www" ]]; then
                     chmod 400 "$file_backup"
                     log "Uploads backup created (unencrypted): $site_name"
                 fi
+            else
+                log "Uploads backup failed: $site_name"
+                rm -f "$file_backup"
             fi
         fi
     done
@@ -5777,8 +6086,13 @@ phase_security_hardening() {
     # before fail2ban starts. SSH rule is committed before enable to prevent lockout.
     configure_firewall_preserve || log_warn "UFW firewall configuration skipped"
 
-    # Configure fail2ban for SSH and Nginx
+    # Configure fail2ban for SSH and Nginx (supports multi-site per-vhost logs + central error.log)
     if command -v fail2ban-client &>/dev/null; then
+        mkdir -p /var/log/nginx /etc/fail2ban/filter.d
+        touch /var/log/nginx/error.log 2>/dev/null || true
+        chown www-data:adm /var/log/nginx/error.log 2>/dev/null || true
+        chmod 0640 /var/log/nginx/error.log 2>/dev/null || true
+
         cat > /etc/fail2ban/jail.local << FAIL2BAN
 [DEFAULT]
 bantime = 3600
@@ -5793,18 +6107,22 @@ port = $_sec_ssh_port
 
 [nginx-http-auth]
 enabled = true
+backend = auto
 port = http,https
 logpath = /var/log/nginx/error.log
+          /var/www/*/logs/error.log
 
 [nginx-limit-req]
 enabled = true
+backend = auto
 port = http,https
 logpath = /var/log/nginx/error.log
+          /var/www/*/logs/error.log
 FAIL2BAN
 
         systemctl enable fail2ban 2>/dev/null || true
         systemctl restart fail2ban 2>/dev/null || true
-        log_success "fail2ban configured (SSH port: $_sec_ssh_port)"
+        log_success "fail2ban configured (SSH port: $_sec_ssh_port, multi-site Nginx logs enabled)"
     fi
 
     # Apply conservative sysctl performance tuning
@@ -7103,18 +7421,29 @@ update_vhost_fastcgi_cache() {
             -e 's/fastcgi_no_cache \$skip_cache_request;/fastcgi_no_cache \$skip_cache_request \$skip_cache_set_cookie;/' \
             -e 's/fastcgi_cache_methods GET HEAD;/fastcgi_cache_methods GET;/' \
             -e 's/add_header X-FastCGI-Cache \$upstream_cache_status;/add_header X-FastCGI-Cache \$upstream_cache_status always;/' \
-            -e 's/fastcgi_cache_key "\$scheme\$purge_method\$host\$request_uri";/fastcgi_cache_key "\$scheme\$host\$request_uri";/' \
+            -e 's/fastcgi_cache_key "\$scheme\$purge_method\$host\$request_uri";/fastcgi_cache_key "\$scheme\$host\$dazestack_cache_uri";/' \
+            -e 's/fastcgi_cache_key "\$scheme\$host\$request_uri";/fastcgi_cache_key "\$scheme\$host\$dazestack_cache_uri";/' \
             -e 's/fastcgi_cache_key "\$scheme\$purge_method\$host\$1\$is_args\$args";/fastcgi_cache_key "\$scheme\$host\$1\$is_args\$args";/' \
-            -e 's/fastcgi_cache_purge 1;/fastcgi_cache_purge wordpress_cache "\$scheme\$host\$request_uri";/' \
+            -e 's/fastcgi_cache_purge 1;/fastcgi_cache_purge wordpress_cache "\$scheme\$host\$dazestack_cache_uri";/' \
+            -e 's/limit_req zone=wp_login burst=2 nodelay;/limit_req zone=wp_login burst=5 nodelay;/' \
             -e '/set \$purge_method GET;/d' \
             -e '/set \$purge_method \$request_method;/d' \
             -e '/if (\$request_method = PURGE) { set \$purge_method GET; }/d' \
+            -e '/^[[:space:]]*limit_req zone=wp_general burst=20 nodelay;[[:space:]]*$/d' \
             "$tmp" 2>/dev/null || true
 
         sed -i -E \
             -e "s|fastcgi_cache_valid 200 301 302 [^;]+;|fastcgi_cache_valid 200 301 302 ${FASTCGI_CACHE_TTL};|" \
             -e "s|fastcgi_cache_valid 404 [^;]+;|fastcgi_cache_valid 404 ${FASTCGI_CACHE_TTL_404};|" \
             "$tmp" 2>/dev/null || true
+
+        if grep -qE 'location ~ \\\.php\$' "$tmp" && ! grep -q 'limit_req zone=wp_general' "$tmp"; then
+            sed -i '/location ~ \\\.php\$/a\        limit_req zone=wp_general burst=60 nodelay;' "$tmp" 2>/dev/null || true
+        fi
+
+        if ! grep -q 'wp-content/wflogs' "$tmp" && grep -q 'location = /xmlrpc.php' "$tmp"; then
+            sed -i '/location = \/xmlrpc\.php/i\    location ~* ^/wp-content/wflogs/ {\n        deny all;\n        access_log off;\n        log_not_found off;\n    }\n' "$tmp" 2>/dev/null || true
+        fi
 
         if ! grep -q 'fastcgi_ignore_headers' "$tmp"; then
             sed -i '/fastcgi_no_cache/a\        fastcgi_ignore_headers Cache-Control Expires Set-Cookie;' "$tmp" 2>/dev/null || true
@@ -7199,9 +7528,13 @@ upgrade_existing_sites() {
         return 1
     fi
 
+    calculate_system_resources >/dev/null 2>&1 || true
+    detect_php_version >/dev/null 2>&1 || true
+    write_nginx_rate_limits
     write_nginx_security_snippet
     write_microcache_config
     write_nginx_dynamic_module_conf
+    write_nginx_default_catchall
     if ! validate_nginx_config_or_recover_modules "Nginx configuration is already invalid; aborting upgrade"; then
         return 1
     fi
@@ -7210,6 +7543,8 @@ upgrade_existing_sites() {
     write_nginx_image_optimization_map
     write_nginx_image_optimization_snippet
     [[ "$ENABLE_IMAGE_OPTIMIZATION" == "true" ]] && write_image_optimizer_script || true
+    write_wordpress_cron_script
+    [[ -n "${PHP_VERSION:-}" ]] && write_php_tuning "$PHP_VERSION" || true
 
     local domains
     domains=$(jq -r '.domains | keys[]' "$REGISTRY_FILE" 2>/dev/null || true)
@@ -7232,6 +7567,7 @@ upgrade_existing_sites() {
             run_wp_cli "$wp_path" config set WP_REDIS_SCHEME "unix" 2>/dev/null || true
             run_wp_cli "$wp_path" config set WP_REDIS_PATH "$REDIS_SOCKET" 2>/dev/null || true
             run_wp_cli "$wp_path" config set WP_REDIS_ASYNC_FLUSH true --raw 2>/dev/null || true
+            run_wp_cli "$wp_path" config set WP_REDIS_SELECTIVE_FLUSH true --raw 2>/dev/null || true
             run_wp_cli "$wp_path" config set WP_REDIS_DISABLE_METRICS true --raw 2>/dev/null || true
             run_wp_cli "$wp_path" config set WP_REDIS_DISABLE_BANNERS true --raw 2>/dev/null || true
             run_wp_cli "$wp_path" config set WP_REDIS_TIMEOUT 1 --raw 2>/dev/null || true
@@ -7250,6 +7586,8 @@ upgrade_existing_sites() {
             enable_cdn_for_site "$domain" "$cdn_url" "$cdn_provider" || true
         fi
     done
+
+    rebalance_php_pools || true
 
     if validate_nginx_config_or_recover_modules "Nginx configuration invalid after upgrade; review vhosts"; then
         systemctl reload nginx >/dev/null 2>&1 || true
@@ -7652,7 +7990,7 @@ create_site() {
     
     # Create MySQL database
     log_info "Creating MySQL database..."
-    if ! mysql_exec "CREATE DATABASE IF NOT EXISTS \`$db_name\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" 2>/dev/null; then
+    if ! mysql_exec "CREATE DATABASE IF NOT EXISTS \`$db_name\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_520_ci;" 2>/dev/null; then
         log_error "Failed to create database: $db_name"
         execute_rollback
         return 1
@@ -7681,15 +8019,20 @@ create_site() {
     find "$site_dir" -type f -exec chmod 644 {} +
     chmod 1733 "$site_tmp"  # Sticky bit for tmp
     
-    # Create PHP-FPM pool
+    # Create PHP-FPM pool (with per-site OS user isolation when enabled)
     log_info "Creating PHP-FPM pool..."
     local pool_name="${domain//./_}"
     local php_socket="/run/php/php${PHP_VERSION}-${pool_name}.sock"
     
     local total_sites=$(( $(get_total_sites) + 1 ))
     read -r site_max_children site_start site_min site_max < <(calculate_pool_limits "$total_sites")
-    write_php_pool_config "$pool_name" "$site_dir" "$site_tmp" "$site_max_children" "$site_start" "$site_min" "$site_max"
+    write_php_pool_config "$pool_name" "$site_dir" "$site_tmp" "$site_max_children" "$site_start" "$site_min" "$site_max" "$total_sites"
+    local site_user="www-data"
+    site_user=$(resolve_site_user "$pool_name")
+    id -u "$site_user" >/dev/null 2>&1 || site_user="www-data"
+    apply_site_filesystem_permissions "$site_dir" "$site_user"
 
+    push_rollback "remove_site_system_user '$pool_name' 2>/dev/null || true"
     push_rollback "rm -f '/etc/php/${PHP_VERSION}/fpm/pool.d/${pool_name}.conf'"
     
     # Reload PHP-FPM
@@ -7778,6 +8121,7 @@ create_site() {
     run_wp_cli "$wp_path" config set WP_REDIS_DATABASE "$redis_db" --raw
     run_wp_cli "$wp_path" config set WP_REDIS_PREFIX "${domain//./_}:"
     run_wp_cli "$wp_path" config set WP_REDIS_ASYNC_FLUSH true --raw
+    run_wp_cli "$wp_path" config set WP_REDIS_SELECTIVE_FLUSH true --raw
     run_wp_cli "$wp_path" config set WP_REDIS_DISABLE_METRICS true --raw
     run_wp_cli "$wp_path" config set WP_REDIS_DISABLE_BANNERS true --raw
     run_wp_cli "$wp_path" config set WP_REDIS_TIMEOUT 1 --raw
@@ -7812,14 +8156,12 @@ create_site() {
         ensure_cdn_mu_plugin "$wp_path" || log_warn "Failed to install CDN MU plugin"
     fi
     
-    chown -R www-data:www-data "$site_dir"
-    find "$site_dir/public" -type d -exec chmod 755 {} + 2>/dev/null || true
-    find "$site_dir/public" -type f -exec chmod 644 {} + 2>/dev/null || true
-    chmod 640 "$wp_path/wp-config.php" 2>/dev/null || true
+    apply_site_filesystem_permissions "$site_dir" "$site_user"
     
     # Create Nginx vhost with secure defaults
     log_info "Creating Nginx configuration..."
     write_microcache_config
+    write_nginx_default_catchall
     write_nginx_image_optimization_map
     write_nginx_image_optimization_snippet
     local server_names="$domain"
@@ -7872,9 +8214,6 @@ server {
     # Security headers
     include /etc/nginx/snippets/wordpress-security.conf;
 
-    # Rate limiting
-    limit_req zone=wp_general burst=20 nodelay;
-
     # Block access to sensitive files and common exploit/scanner probes
     location ~ /\. {
         deny all;
@@ -7889,6 +8228,13 @@ server {
     }
 
     location ~* ^/(wp-content/debug\.log|wp-includes/wlwmanifest\.xml) {
+        deny all;
+        access_log off;
+        log_not_found off;
+    }
+
+    # Protect Wordfence firewall logs/rules
+    location ~* ^/wp-content/wflogs/ {
         deny all;
         access_log off;
         log_not_found off;
@@ -7916,7 +8262,7 @@ server {
     # Rate limit wp-login
     location = /wp-login.php {
         include /etc/nginx/snippets/wordpress-security-headers.conf;
-        limit_req zone=wp_login burst=2 nodelay;
+        limit_req zone=wp_login burst=5 nodelay;
         fastcgi_pass unix:$php_socket;
         include fastcgi_params;
         fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
@@ -7933,6 +8279,7 @@ server {
     # PHP processing
     location ~ \.php$ {
         try_files \$uri =404;
+        limit_req zone=wp_general burst=60 nodelay;
         fastcgi_split_path_info ^(.+\.php)(/.+)$;
         fastcgi_pass unix:$php_socket;
         fastcgi_index index.php;
@@ -8156,11 +8503,12 @@ delete_site() {
     # Release Redis database
     redis_release_db "$domain" || log_warn "Failed to release Redis database"
     
-        # Remove PHP-FPM pool
+    # Remove PHP-FPM pool
     if [[ -n "$pool_name" && "$pool_name" != "null" ]]; then
         log_info "Removing PHP-FPM pool..."
         rm -f "/etc/php/${PHP_VERSION}/fpm/pool.d/${pool_name}.conf"
         systemctl reload php${PHP_VERSION}-fpm 2>/dev/null || log_warn "Failed to reload PHP-FPM"
+        remove_site_system_user "$pool_name" 2>/dev/null || true
     fi
     
     # Remove Nginx configuration (primary + any split SSL vhosts)
@@ -9640,6 +9988,7 @@ purge_site_assets() {
             [[ -d "$ver/fpm/pool.d" ]] || continue
             rm -f "$ver/fpm/pool.d/${pool_name}.conf" 2>/dev/null || true
         done
+        remove_site_system_user "$pool_name" 2>/dev/null || true
     fi
 
     rm -f "/etc/nginx/sites-available/${domain}.conf" "/etc/nginx/sites-enabled/${domain}.conf" 2>/dev/null || true
@@ -9715,6 +10064,14 @@ reset_stack_files() {
     log_info "Removing WordPress sites, configs, and ${INSTALLER_NAME} state..."
     purge_all_sites
     purge_orphan_sites
+
+    # Clean up any leftover per-site isolated system users (UID < 1000, nologin)
+    local _orphan_wp_user=""
+    while IFS= read -r _orphan_wp_user; do
+        [[ -n "$_orphan_wp_user" ]] && remove_site_system_user "${_orphan_wp_user#wp_}" 2>/dev/null || true
+    done < <(awk -F: '$1 ~ /^wp_/ && $3 < 1000 && $7 ~ /nologin$/ {print $1}' /etc/passwd 2>/dev/null || true)
+
+    rm -f /etc/nginx/sites-available/00-default-catchall.conf /etc/nginx/sites-enabled/00-default-catchall.conf 2>/dev/null || true
 
     rm -f /etc/nginx/snippets/wordpress-security.conf 2>/dev/null || true
     rm -f /etc/nginx/snippets/wordpress-security-headers.conf 2>/dev/null || true

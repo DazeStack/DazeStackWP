@@ -1,3 +1,12 @@
+dazestack-wp (0.1.3-1) noble; urgency=medium
+
+  * Multi-site & heavy-plugin hardening: per-site OS user isolation (wp_<pool>), adaptive pm=ondemand at 3+ sites, PHP realpath_cache restoration (open_basedir optional), max_input_vars=5000.
+  * Multi-site resource rebalancing (30% MySQL >2GB, scaled OPcache/JIT, 128m/4g Nginx microcache, utf8mb4_unicode_520_ci, tmp_table_size/table_open_cache, Redis allkeys-lfu + selective flush).
+  * Nginx multi-site fixes: scheme-gated HSTS/Alt-Svc maps, 00-default-catchall.conf, PHP-scoped 50r/s rate limits, marketing query-string normalization, 30s 404 cache TTL, /wp-content/wflogs/ shield, ENABLE_NGINX_AUTO_UPDATE=false.
+  * Operations & security: Fail2ban backend=auto multi-site log coverage, parallel xargs wp cron runner, checksum-guarded auto-tune MariaDB restarts, resilient upload backups, AGENTS.md, and unit tests.
+
+ -- Ashish Dungdung <mail@ashishdungdung.com>  Sat, 12 Dec 2026 03:35:00 +0530
+
 dazestack-wp (0.1.2-1) noble; urgency=medium
 
   * Release v0.1.2: PHP 8.6 runtime, header inheritance, multi-vhost QUIC, Redis socket parity & cache hardening.

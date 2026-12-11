@@ -1,7 +1,7 @@
 # DazeStack WP — Project Index
 
 Quick reference for navigating the codebase, commands, and documentation.  
-**Script version:** `0.1.2 (Core)` · **Index date:** December 2026
+**Script version:** `0.1.3 (Core)` · **Index date:** December 2026
 
 ---
 
@@ -22,12 +22,15 @@ Quick reference for navigating the codebase, commands, and documentation.
 | File | Purpose |
 |------|--------|
 | **dazestack-wp.sh** | Main installer and CLI (~10.4k lines). Single entry point for install, site ops, cache, Nginx source build, backups, etc. |
+| **AGENTS.md** | Canonical agent & engineering memory (invariants, multi-site architecture, verification commands). |
+| **.agents/** | Project-scoped Graphify Antigravity skill, `always_on` rule, and workflow. |
+| **.graphifyignore** | Excludes binary artifacts (`.deb`, `pkg_temp/`) and `graphify-out/` from Graphify scans. |
 | **README.md** | Product overview, features, quick start, command reference, architecture, paths, licensing. |
 | **QUICK-START-GUIDE.md** | Minimal steps: install → health-check → create-site → DNS/SSL → daily ops. |
 | **FAQ.md** | OS support, production readiness, PHP version, Redis DB count, credentials, backups, SSL, HTTP/3, cache-purge-check, troubleshooting. |
 | **CONTRIBUTING.md** | Branch workflow, bash style, docs to update, validation commands, PR template, security contact. |
 | **SECURITY.md** | Security model and disclosure (path referenced in README). |
-| **CHANGELOG.md** | Version history; 0.1.2 + 0.1.1 + 0.1.0 + 0.0.1 + pre-0.0.1. |
+| **CHANGELOG.md** | Version history; 0.1.3 + 0.1.2 + 0.1.1 + 0.1.0 + 0.0.1 + pre-0.0.1. |
 | **dazestack-wp-audit.md** | Current audit: production readiness, legacy→current mapping, strengths, open risks, recommended controls. |
 | **tests/** | Automated unit tests (`test_safety_and_validation.sh`, `test_php_package.sh`). |
 | **Formula/dazestack-wp.rb** | Homebrew formula for macOS and Linuxbrew CLI packaging. |

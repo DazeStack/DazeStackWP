@@ -1,7 +1,7 @@
 class DazestackWp < Formula
   desc "Production-ready automated WordPress LEMP platform for Ubuntu"
   homepage "https://github.com/DazeStack/DazeStackWP"
-  url "https://github.com/DazeStack/DazeStackWP/archive/refs/tags/v0.1.2.tar.gz"
+  url "https://github.com/DazeStack/DazeStackWP/archive/refs/tags/v0.1.3.tar.gz"
   license "AGPL-3.0-or-later"
 
   depends_on "bash"

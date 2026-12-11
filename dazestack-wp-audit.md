@@ -1,7 +1,7 @@
 # DazeStack WP - Current Audit Report
 
-Audit date: December 7, 2026
-Script line: `v0.1.2 (Core)` + cross-project production hardening
+Audit date: December 12, 2026
+Script line: `v0.1.3 (Core)` + multi-site & heavy-workload hardening
 Scope: `dazestack-wp.sh` behavior, functionality, and operational docs currently in this repository
 
 ## Executive Summary
@@ -124,6 +124,7 @@ Use `CHANGELOG.md` as the canonical version timeline.
 - `0.1.0 (2026-09-04)`: Ubuntu 26.04/24.04 LTS certified, multi-gigabit kernel stack, OpenSSL 3.4+, Post-Quantum TLS 1.3, Systemd overrides, MariaDB 11.4 LTS, Redis LTS with Unix socket
 - `0.1.1 (2026-09-06)`: Live production hardening, FastCGI CDN compression fix, `fastcgi_ignore_headers`, persistent `tmpfiles.d` microcache, 4MB RAM FastCGI buffers, 10m TTL, and WP-CLI bulk purge protection
 - `0.1.2 (2026-12-07)`: Security header inheritance fix, `$skip_cache_set_cookie` + `GET`-only FastCGI caching, `< 64`-byte empty-body probe guard, `flush-cache` multi-tier purge, expanded probe shield, and `set -Eeuo pipefail` hardening
+- `0.1.3 (2026-12-12)`: Per-site OS user isolation (`wp_<pool>`), adaptive `pm = ondemand` (3+ sites), `realpath_cache` restoration, `PHP_MAX_INPUT_VARS=5000`, 30% MariaDB RAM scaling & `utf8mb4_unicode_520_ci`, scheme-gated HSTS/Alt-Svc maps, `00-default-catchall.conf`, PHP-scoped rate limits, marketing query normalization, `30s` 404 TTL, Wordfence `/wp-content/wflogs/` deny shield, Redis `allkeys-lfu` + selective flush, parallel `wp cron event run --due-now`, Fail2ban `backend = auto`, `AGENTS.md`, and Graphify AST navigation setup
 
 ## Final Assessment
 

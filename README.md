@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img alt="Release" src="https://img.shields.io/badge/release-v0.1.2-blue?style=for-the-badge">
+  <img alt="Release" src="https://img.shields.io/badge/release-v0.1.3-blue?style=for-the-badge">
   <img alt="Ubuntu" src="https://img.shields.io/badge/ubuntu-24.04%20%7C%2026.04%20LTS-E95420?style=for-the-badge">
   <img alt="Nginx" src="https://img.shields.io/badge/nginx-HTTP%2F3%20QUIC-009639?style=for-the-badge&logo=nginx&logoColor=white">
   <img alt="Post Quantum TLS" src="https://img.shields.io/badge/TLS%201.3-Post--Quantum%20(ML--KEM)-0f766e?style=for-the-badge">
@@ -180,26 +180,26 @@ DazeStack WP ships with multiple performance modules enabled and wired together 
 
 | Layer | What is configured |
 |---|---|
-| Nginx request path | Native HTTP/3 QUIC (quic_gso, quic_retry), FastCGI microcache zone, cache lock, stale serving |
-| Cache safety | Bypass maps for cookies, auth headers, request method, query args, cache-control/pragma |
-| Object cache | High-throughput Unix domain socket (`/run/redis/redis-server.sock`), per-site DB allocation (DB 1-63, DB 0 fallback) |
+| Nginx request path | Native HTTP/3 QUIC (`quic_gso`, `quic_retry`), unknown-Host `00-default-catchall.conf` drop, FastCGI microcache zone (`128m`), cache lock, stale serving |
+| Cache safety | Bypass maps for cookies, auth headers, request method, query args (with marketing-param `utm_*`/`fbclid`/`gclid` normalization), `404` 30s TTL, cache-control/pragma |
+| Object cache | High-throughput Unix domain socket (`/run/redis/redis-server.sock`), `allkeys-lfu` eviction, `FLUSHALL` disabled, `WP_REDIS_SELECTIVE_FLUSH`, per-site DB allocation (DB 1-63, DB 0 fallback) |
 | Compression | Origin dynamic defaults to Gzip (CDN-safe); static pre-compressed `.br` / `.zst` / `.gz` enabled via `sendfile` + optional origin dynamic toggles |
-| Header preservation | Dedicated `/etc/nginx/snippets/wordpress-security-headers.conf` & HTTP/3 `wordpress-http3-headers.conf` included inside `location` blocks so child `add_header` rules preserve HSTS, `Vary`, and `Alt-Svc` |
+| Header preservation | Dedicated `/etc/nginx/snippets/wordpress-security-headers.conf` & HTTP/3 `wordpress-http3-headers.conf` with scheme-gated `$dazestack_hsts_header` / `$dazestack_alt_svc_*` maps across SSL/HTTP locations |
 | Image optimization | Parallel AVIF & WebP generation enabled by default (`ENABLE_IMAGE_OPTIMIZATION=true`, auto-scaled multi-core workers, atomic writes, `flock` concurrency guard) with Nginx `Accept` content negotiation |
-| Runtime sizing | Auto-calculated worker/process sizing + OPcache JIT tracing engine (64MB) for PHP 8.5/8.6 |
+| Runtime & Isolation | Per-site OS user isolation (`wp_<pool>`, `0750`/`0640`/`0600`), adaptive `pm=ondemand` for 3+ sites, scaled OPcache/JIT (`128M`–`512M`) + `realpath_cache_size=16M` + `max_input_vars=5000` for PHP 8.5/8.6 |
 | Kernel & Network tuning | Multi-gigabit sysctl buffers (16MB), BBRv3 / BBR, TCP Fast Open (RFC 7413), PMTU probing, idle persistence |
 | Modern Cryptography | Post-Quantum TLS 1.3 key exchange (`X25519MLKEM768`), OpenSSL 3.5/3.6 support, 8k low-latency SSL buffers |
-| Database layer | MariaDB 12.3 LTS (official repo on Ubuntu 24.04 & 26.04 with OS-native fallback) and dynamic redo logging |
-| Systemd Sandboxing | Drop-in unit overrides enforcing 1M+ file descriptors, `TasksMax=infinity`, `PrivateTmp`, `ProtectSystem=full` |
+| Database layer | MariaDB 12.3 LTS (30% RAM allocation >2GB, `utf8mb4_unicode_520_ci`, dynamic `tmp_table_size` / `table_open_cache` / redo logging, checksum-guarded restarts) |
+| Systemd & Cron | Drop-in unit overrides (1M+ FDs, `PrivateTmp`, `ProtectSystem=full`), parallel `wp cron event run --due-now` (`xargs -P 4`), multi-site Fail2ban (`backend=auto`) |
 
 ```text
 REQUEST -> NGINX -> [FASTCGI MICROCACHE]
-                     | cache key: $scheme$host$request_uri
-                     | lock + stale + optional background_update/revalidate
+                     | cache key: $scheme$host$dazestack_cache_uri
+                     | lock + stale + marketing query normalization
                      v
-                 PHP-FPM (per-site pool) -> MariaDB
+                 PHP-FPM (per-site wp_<pool> user, dynamic/ondemand) -> MariaDB 12.3
                      |
-                     +-> Redis object cache (per-site DB)
+                     +-> Redis 8.x object cache (Unix socket, LFU, per-site DB)
 RESPONSE <- compression pipeline (gzip origin dynamic; static .br/.zst/.gz precompressed)
 ```
 
@@ -377,7 +377,7 @@ brew install dazestack-wp
 
 #### 2. Debian / Ubuntu Package (`.deb`)
 ```bash
-curl -fsSL https://github.com/DazeStack/DazeStackWP/releases/download/v0.1.2/dazestack-wp_0.1.2_all.deb -o dazestack-wp.deb
+curl -fsSL https://github.com/DazeStack/DazeStackWP/releases/download/v0.1.3/dazestack-wp_0.1.3_all.deb -o dazestack-wp.deb
 sudo apt install -y ./dazestack-wp.deb
 sudo dazestack-wp
 ```

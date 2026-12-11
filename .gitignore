@@ -21,3 +21,7 @@ Thumbs.db
 *.tar.gz
 *.tar.xz
 pkg_temp/
+
+# Graphify generated graph & local cache
+graphify-out/
+.graphify_*

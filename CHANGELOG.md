@@ -2,6 +2,22 @@
 
 All notable changes to DazeStack WP are documented in this file.
 
+## [0.1.3] - 2026-12-12
+
+### Fixed (Multi-Site & Heavy-Site Optimization Pass)
+- **True Per-Site OS User Isolation & `realpath_cache` Restoration**: Added `resolve_site_user()`, `ensure_site_system_user()`, `remove_site_system_user()`, and `apply_site_filesystem_permissions()` so each site runs under a dedicated `wp_<pool>` system user (`0750` dirs, `0640` files, `0600` `wp-config.php`, `www-data` in `wp_<pool>` group, `wp_<pool>` in `redis` group), with owner-aware `run_wp_cli()` (`1777` shared WP-CLI cache) and `ENABLE_OPEN_BASEDIR=false` by default to restore native PHP `realpath_cache_size = 16M`.
+- **Fail2ban Multi-Site Nginx Jail Repair**: Overrode `backend = auto` on `[nginx-http-auth]` and `[nginx-limit-req]` in `/etc/fail2ban/jail.local` and watched both `/var/log/nginx/error.log` and `/var/www/*/logs/error.log` so per-site Nginx error logs actively trigger bans on Ubuntu 24.04/26.04 (`backend = systemd` default).
+- **HTTP HSTS/Alt-Svc & Unknown-Host Isolation**: Converted HSTS and HTTP/3 `Alt-Svc` headers to scheme-gated `$https` maps (`$dazestack_hsts_header`, `$dazestack_alt_svc_*`) in `00-rate-limits.conf`, and added `write_nginx_default_catchall()` (`00-default-catchall.conf`) returning `444` on `:80` and `ssl_reject_handshake on` on `:443` (Nginx >= 1.19.4) for direct-IP/unknown-Host traffic.
+- **Asset & Admin Rate-Limit Collision Fix**: Removed server-level `limit_req zone=wp_general`, raised `wp_general` to `50r/s`, and moved `limit_req zone=wp_general burst=60 nodelay;` strictly inside `location ~ \.php$`; raised `wp-login.php` `burst=5`.
+- **Unplanned Auto-Tune Database Restarts & Stale Subshell Rebalancing**: Checksum-guarded MariaDB config writes inside `apply_auto_tuning()` (only restarting MariaDB when config actually changes), consolidated Nginx reloads, fixed `jq | while read` subshell variable scoping in `rebalance_php_pools()`, changed `run_nginx_auto_update()` to `reload || restart`, and defaulted `ENABLE_NGINX_AUTO_UPDATE=false`.
+- **Live-Site Uploads Tar Resilience**: Updated `phase_automated_backups()` to ignore benign live-file read warnings (`--warning=no-file-changed`, exit `0`/`1`) and guarantee temporary unencrypted tar cleanup on encryption failure.
+
+### Changed & Added (Multi-Site & SolarQna Workload Hardening)
+- **Balanced Multi-Site RAM & Adaptive `pm = ondemand`**: Rebalanced MariaDB InnoDB allocation from 50% to `30%` on hosts > 2GB, scaled OPcache (`128M`–`512M` / `20k`–`100k` files / `32M`–`128M` JIT), increased `PHP_MAX_INPUT_VARS=5000` (Elementor/TablePress/SEO/bulk-page support), added MariaDB `tmp_table_size`/`max_heap_table_size`/`table_open_cache`/`wait_timeout=120`/`innodb_log_file_size`/`utf8mb4_unicode_520_ci`, and auto-switched pools to `pm = ondemand` (with 2x burst scaling) when 3+ sites are hosted.
+- **Marketing Query Normalization & Cache Tuning**: Increased Nginx microcache zone to `128m`, scaled `NGINX_CACHE_MAX_SIZE` (`512m`/`2g`/`4g`), reduced `FASTCGI_CACHE_TTL_404` to `30s`, normalized tracking-only query params (`utm_*`, `fbclid`, `gclid`, etc.) into `$dazestack_cache_uri`, and added Wordfence `/wp-content/wflogs/` deny rules + `wordfence_verifiedHuman` cache bypass.
+- **Redis LFU Eviction & Selective Flush**: Switched Redis `maxmemory-policy` to `allkeys-lfu`, disabled `FLUSHALL`, defaulted `ENABLE_REDIS_ACL=false` cleanly, and enabled `WP_REDIS_SELECTIVE_FLUSH` in `create_site()` and `upgrade-sites`.
+- **Parallel WP-Cron & Project Memory (`AGENTS.md`)**: Upgraded `/usr/local/bin/dazestack-wp-cron.sh` (`write_wordpress_cron_script()`) to execute `wp cron event run --due-now` in parallel across sites (`xargs -0 -P 4`), wired everything into `upgrade-sites`/`delete-site`/`reset_stack_files()`, added `AGENTS.md`, and expanded `tests/test_safety_and_validation.sh`.
+
 ## [0.1.2] - 2026-12-07
 
 ### Fixed
