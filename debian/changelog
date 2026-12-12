@@ -1,3 +1,9 @@
+dazestack-wp (0.1.4-1) noble; urgency=medium
+
+  * Fix Phase 14 UFW/fail2ban lockout on ports 22, 80, and 443: extract detect_ssh_port() (no SIGPIPE 22\n22), verify explicit 80/tcp, 443/tcp, and SSH rules before and after ufw --force enable with auto-rollback, add ignoreip + nginx-limit-req maxretry=15/findtime=60, and add unit test coverage.
+
+ -- Ashish Dungdung <mail@ashishdungdung.com>  Sat, 12 Dec 2026 06:05:00 +0530
+
 dazestack-wp (0.1.3-1) noble; urgency=medium
 
   * Multi-site & heavy-plugin hardening: per-site OS user isolation (wp_<pool>), adaptive pm=ondemand at 3+ sites, PHP realpath_cache restoration (open_basedir optional), max_input_vars=5000.

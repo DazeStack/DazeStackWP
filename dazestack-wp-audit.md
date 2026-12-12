@@ -1,7 +1,7 @@
 # DazeStack WP - Current Audit Report
 
 Audit date: December 12, 2026
-Script line: `v0.1.3 (Core)` + multi-site & heavy-workload hardening
+Script line: `v0.1.4 (Core)` + Phase 14 UFW/Fail2ban & multi-site hardening
 Scope: `dazestack-wp.sh` behavior, functionality, and operational docs currently in this repository
 
 ## Executive Summary
@@ -18,7 +18,9 @@ Current posture:
 
 Recommended status: **Production-ready** for high-traffic WordPress & WooCommerce deployments on Ubuntu 24.04 / 26.04 LTS.
 
-## What Changed Recently (v0.1.3 Multi-Site & Heavy-Workload Hardening)
+## What Changed Recently (v0.1.4 Phase 14 UFW/Fail2ban Lockout Fix & v0.1.3 Multi-Site Hardening)
+
+- **Phase 14 UFW & Fail2ban Lockout Prevention (`v0.1.4`)**: Extracted `detect_ssh_port()` to eliminate `sshd -T | awk ... exit` `SIGPIPE` (`22\n22`) multiline failures, enforced explicit numeric `80/tcp`, `443/tcp`, and SSH port verification in `configure_firewall_preserve()` pre- and post-`ufw --force enable` (automatically disabling UFW on missing allow rules), and tuned Fail2ban `ignoreip = 127.0.0.1/8 ::1` + `nginx-limit-req` `maxretry = 15`/`findtime = 60`.
 
 - **True Per-Site OS User Isolation & `realpath_cache` Restoration**: Added `resolve_site_user()`, `ensure_site_system_user()`, `remove_site_system_user()`, and `apply_site_filesystem_permissions()` so each site runs under `wp_<pool>` (`0750` dirs, `0640` files, `0600` `wp-config.php`), grants `www-data` static read access and `wp_<pool>` Redis socket access, runs `run_wp_cli()` as the site owner, and omits `open_basedir` by default (`ENABLE_OPEN_BASEDIR=false`) to keep `realpath_cache_size = 16M` fast.
 - **Adaptive Multi-Site Sizing & Heavy Plugin Compatibility**: `PHP_PM_MODE=auto` switches to `pm = ondemand` (2x burst ceiling) at `3+` sites, `rebalance_php_pools()` fixes subshell piping (`< <(jq ...)`), `PHP_MAX_INPUT_VARS` defaults to `5000`, MariaDB reserves `30%` RAM for InnoDB (>2 GB hosts) with `utf8mb4_unicode_520_ci` and `tmp_table_size`/`table_open_cache` tuning, OPcache scales dynamically (`128`/`256`/`512` MB), and Redis uses `allkeys-lfu` + `WP_REDIS_SELECTIVE_FLUSH=true` with `FLUSHALL` disabled.
@@ -132,6 +134,7 @@ Use `CHANGELOG.md` as the canonical version timeline.
 - `0.1.1 (2026-09-06)`: Live production hardening, FastCGI CDN compression fix, `fastcgi_ignore_headers`, persistent `tmpfiles.d` microcache, 4MB RAM FastCGI buffers, 10m TTL, and WP-CLI bulk purge protection
 - `0.1.2 (2026-12-07)`: Security header inheritance fix, `$skip_cache_set_cookie` + `GET`-only FastCGI caching, `< 64`-byte empty-body probe guard, `flush-cache` multi-tier purge, expanded probe shield, and `set -Eeuo pipefail` hardening
 - `0.1.3 (2026-12-12)`: Per-site OS user isolation (`wp_<pool>`), adaptive `pm = ondemand` (3+ sites), `realpath_cache` restoration, `PHP_MAX_INPUT_VARS=5000`, 30% MariaDB RAM scaling & `utf8mb4_unicode_520_ci`, scheme-gated HSTS/Alt-Svc maps, `00-default-catchall.conf`, PHP-scoped rate limits, marketing query normalization, `30s` 404 TTL, Wordfence `/wp-content/wflogs/` deny shield, Redis `allkeys-lfu` + selective flush, parallel `wp cron event run --due-now`, Fail2ban `backend = auto`, `AGENTS.md`, and Graphify AST navigation setup
+- `0.1.4 (2026-12-12)`: Phase 14 UFW/Fail2ban lockout fix (`detect_ssh_port()`, explicit `80/tcp`/`443/tcp`/SSH pre- and post-enable UFW verification with auto-rollback, `ufw --force enable`, Fail2ban `ignoreip` + `nginx-limit-req` `maxretry = 15`/`findtime = 60`)
 
 ## Final Assessment
 

@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img alt="Release" src="https://img.shields.io/badge/release-v0.1.3-blue?style=for-the-badge">
+  <img alt="Release" src="https://img.shields.io/badge/release-v0.1.4-blue?style=for-the-badge">
   <img alt="Ubuntu" src="https://img.shields.io/badge/ubuntu-24.04%20%7C%2026.04%20LTS-E95420?style=for-the-badge">
   <img alt="Nginx" src="https://img.shields.io/badge/nginx-HTTP%2F3%20QUIC-009639?style=for-the-badge&logo=nginx&logoColor=white">
   <img alt="Post Quantum TLS" src="https://img.shields.io/badge/TLS%201.3-Post--Quantum%20(ML--KEM)-0f766e?style=for-the-badge">
@@ -377,7 +377,7 @@ brew install dazestack-wp
 
 #### 2. Debian / Ubuntu Package (`.deb`)
 ```bash
-curl -fsSL https://github.com/DazeStack/DazeStackWP/releases/download/v0.1.3/dazestack-wp_0.1.3_all.deb -o dazestack-wp.deb
+curl -fsSL https://github.com/DazeStack/DazeStackWP/releases/download/v0.1.4/dazestack-wp_0.1.4_all.deb -o dazestack-wp.deb
 sudo apt install -y ./dazestack-wp.deb
 sudo dazestack-wp
 ```

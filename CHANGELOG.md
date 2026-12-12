@@ -2,11 +2,16 @@
 
 All notable changes to DazeStack WP are documented in this file.
 
+## [0.1.4] - 2026-12-12
+
+### Fixed
+- **Phase 14 UFW/Fail2ban Server Lockout (`22`, `80`, `443`)**: Extracted `detect_ssh_port()` (eliminating `sshd -T | awk ... exit` SIGPIPE `22\n22` multiline bugs), enforced explicit numeric `80/tcp`, `443/tcp`, and SSH port verification in `configure_firewall_preserve()` before `ufw --force enable` (automatically rolling back `ufw disable` if any required port is missing), added `ignoreip = 127.0.0.1/8 ::1` + `nginx-limit-req` `maxretry = 15`/`findtime = 60` so verification probes do not ban SSH/HTTP/HTTPS across all ports, and added `detect_ssh_port()` unit test coverage.
+
 ## [0.1.3] - 2026-12-12
 
 ### Fixed (Multi-Site & Heavy-Site Optimization Pass)
 - **True Per-Site OS User Isolation & `realpath_cache` Restoration**: Added `resolve_site_user()`, `ensure_site_system_user()`, `remove_site_system_user()`, and `apply_site_filesystem_permissions()` so each site runs under a dedicated `wp_<pool>` system user (`0750` dirs, `0640` files, `0600` `wp-config.php`, `www-data` in `wp_<pool>` group, `wp_<pool>` in `redis` group), with owner-aware `run_wp_cli()` (`1777` shared WP-CLI cache) and `ENABLE_OPEN_BASEDIR=false` by default to restore native PHP `realpath_cache_size = 16M`.
-- **Fail2ban Multi-Site Nginx Jail & UFW Lockout Guard**: Extracted `detect_ssh_port()` (eliminating `sshd -T | awk ... exit` SIGPIPE `22\n22` multiline bugs), enforced explicit `80/tcp`, `443/tcp`, and SSH port verification in `configure_firewall_preserve()` before `ufw --force enable` (automatically rolling back `ufw disable` if any required port is missing), added `ignoreip = 127.0.0.1/8 ::1` + `nginx-limit-req` `maxretry = 15`/`findtime = 60`, overrode `backend = auto` on `[nginx-http-auth]` and `[nginx-limit-req]`, and watched both `/var/log/nginx/error.log` and `/var/www/*/logs/error.log`.
+- **Fail2ban Multi-Site Nginx Jail Repair**: Overrode `backend = auto` on `[nginx-http-auth]` and `[nginx-limit-req]` in `/etc/fail2ban/jail.local` and watched both `/var/log/nginx/error.log` and `/var/www/*/logs/error.log` so per-site Nginx error logs actively trigger bans on Ubuntu 24.04/26.04 (`backend = systemd` default).
 - **HTTP HSTS/Alt-Svc & Unknown-Host Isolation**: Converted HSTS and HTTP/3 `Alt-Svc` headers to scheme-gated `$https` maps (`$dazestack_hsts_header`, `$dazestack_alt_svc_*`) in `00-rate-limits.conf`, and added `write_nginx_default_catchall()` (`00-default-catchall.conf`) returning `444` on `:80` and `ssl_reject_handshake on` on `:443` (Nginx >= 1.19.4) for direct-IP/unknown-Host traffic.
 - **Asset & Admin Rate-Limit Collision Fix**: Removed server-level `limit_req zone=wp_general`, raised `wp_general` to `50r/s`, and moved `limit_req zone=wp_general burst=60 nodelay;` strictly inside `location ~ \.php$`; raised `wp-login.php` `burst=5`.
 - **Unplanned Auto-Tune Database Restarts & Stale Subshell Rebalancing**: Checksum-guarded MariaDB config writes inside `apply_auto_tuning()` (only restarting MariaDB when config actually changes), consolidated Nginx reloads, fixed `jq | while read` subshell variable scoping in `rebalance_php_pools()`, changed `run_nginx_auto_update()` to `reload || restart`, and defaulted `ENABLE_NGINX_AUTO_UPDATE=false`.

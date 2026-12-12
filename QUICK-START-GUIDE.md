@@ -1,6 +1,6 @@
 # DazeStack WP - Quick Start Guide
 
-Current script version: `0.1.3 (Core)`
+Current script version: `0.1.4 (Core)`
 Documentation updated: December 12, 2026
 
 This guide is the fastest path to deploy and validate DazeStack WP on Ubuntu 24.04+.
@@ -19,7 +19,7 @@ Canonical local repository: `/Users/anumac/Library/CloudStorage/OneDrive-Persona
 
 Option A — Debian / Ubuntu `.deb` package (recommended):
 ```bash
-curl -fsSL https://github.com/DazeStack/DazeStackWP/releases/download/v0.1.3/dazestack-wp_0.1.3_all.deb -o dazestack-wp.deb
+curl -fsSL https://github.com/DazeStack/DazeStackWP/releases/download/v0.1.4/dazestack-wp_0.1.4_all.deb -o dazestack-wp.deb
 sudo apt install -y ./dazestack-wp.deb
 sudo dazestack-wp
 ```
@@ -76,7 +76,7 @@ sudo bash dazestack-wp.sh show-credentials example.com
 # List sites
 sudo bash dazestack-wp.sh list-sites
 
-# Upgrade existing sites to latest v0.1.3 Nginx/PHP/Redis/cron templates
+# Upgrade existing sites to latest v0.1.4 Nginx/PHP/Redis/cron templates
 sudo bash dazestack-wp.sh upgrade-sites
 
 # Rebalance per-site isolated PHP-FPM pools (auto switches dynamic -> ondemand at 3+ sites)
