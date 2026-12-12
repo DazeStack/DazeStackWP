@@ -120,6 +120,15 @@ else
     ((fail_count++))
 fi
 
+ssh_p=$(detect_ssh_port)
+if [[ "$ssh_p" =~ ^[0-9]+$ ]] && [[ "$ssh_p" -ge 1 && "$ssh_p" -le 65535 ]]; then
+    echo -e "[\033[0;32mPASS\033[0m] detect_ssh_port returned single valid integer: $ssh_p"
+    ((pass_count++))
+else
+    echo -e "[\033[0;31mFAIL\033[0m] detect_ssh_port invalid: '$ssh_p'"
+    ((fail_count++))
+fi
+
 echo "Test summary: $pass_count passed, $fail_count failed"
 if [[ $fail_count -gt 0 ]]; then
     exit 1

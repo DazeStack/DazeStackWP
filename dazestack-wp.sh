@@ -2439,6 +2439,25 @@ CF_REC
     chmod 644 "$CONFIG_DIR/cloudflare-recommended.txt"
 }
 
+detect_ssh_port() {
+    local detected=""
+    local sshd_out=""
+    if command -v sshd &>/dev/null; then
+        sshd_out=$(sshd -T 2>/dev/null || true)
+        if [[ -n "$sshd_out" ]]; then
+            detected=$(awk '/^port[[:space:]]+/ { if ($2 ~ /^[0-9]+$/) { print $2; exit } }' <<< "$sshd_out")
+        fi
+    fi
+    if [[ -z "$detected" && -r /etc/ssh/sshd_config ]]; then
+        detected=$(grep -E '^[[:space:]]*Port[[:space:]]+[0-9]+' /etc/ssh/sshd_config 2>/dev/null | awk '{p=$2} END{if (p ~ /^[0-9]+$/) print p}' || true)
+    fi
+    detected=$(printf '%s' "$detected" | tr -dc '0-9')
+    if [[ ! "$detected" =~ ^[0-9]+$ ]] || [[ "$detected" -lt 1 || "$detected" -gt 65535 ]]; then
+        detected="22"
+    fi
+    echo "$detected"
+}
+
 configure_firewall_preserve() {
     if ! command -v ufw &>/dev/null; then
         return 0
@@ -2447,31 +2466,65 @@ configure_firewall_preserve() {
     log_info "Configuring UFW firewall (preserve existing rules)..."
     
     local ssh_port="22"
-    if command -v sshd &>/dev/null; then
-        ssh_port=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}' || echo "22")
-    else
-        ssh_port=$(grep -E '^Port ' /etc/ssh/sshd_config 2>/dev/null | awk '{print $2}' | tail -1 || true)
-        [[ -z "$ssh_port" ]] && ssh_port="22"
-    fi
+    ssh_port=$(detect_ssh_port)
     
-    ufw allow "$ssh_port"/tcp >/dev/null 2>&1 || true
-    ufw allow http >/dev/null 2>&1 || true
-    ufw allow https >/dev/null 2>&1 || true
+    local ufw_out=""
+    ufw_out=$(ufw status 2>/dev/null || true)
+    local already_active="false"
+    if grep -q "Status: active" <<< "$ufw_out"; then
+        already_active="true"
+    fi
+
+    if ! ufw allow "${ssh_port}/tcp" >/dev/null 2>&1; then
+        log_warn "Failed to add UFW rule for SSH port ${ssh_port}/tcp; trying 22/tcp fallback"
+        if ! ufw allow 22/tcp >/dev/null 2>&1; then
+            log_warn "Failed to add UFW SSH rule; skipping UFW enable to prevent lockout"
+            return 1
+        fi
+    fi
+
+    if ! ufw allow 80/tcp >/dev/null 2>&1 || ! ufw allow 443/tcp >/dev/null 2>&1; then
+        log_warn "Failed to add UFW HTTP/HTTPS rules (80/tcp, 443/tcp); skipping UFW enable to prevent lockout"
+        return 1
+    fi
     if [[ "$ENABLE_HTTP3" == "true" ]]; then
         ufw allow 443/udp >/dev/null 2>&1 || true
     fi
     
-    local ufw_out=""
-    ufw_out=$(ufw status 2>/dev/null || true)
-    if grep -q "Status: active" <<< "$ufw_out"; then
-        log_success "UFW rules updated (existing rules preserved)"
+    if [[ "$already_active" == "true" ]]; then
+        log_success "UFW rules updated (existing rules preserved; SSH ${ssh_port}/tcp, 80/tcp, 443/tcp allowed)"
         return 0
+    fi
+
+    # Verify required allow rules exist in UFW before activating default deny incoming
+    local added_rules=""
+    added_rules=$(ufw show added 2>/dev/null || true)
+    if ! grep -qE "(${ssh_port}/tcp|22/tcp)" <<< "$added_rules" \
+        || ! grep -qE '80/tcp|80([^0-9]|$)' <<< "$added_rules" \
+        || ! grep -qE '443/tcp|443([^0-9]|$)' <<< "$added_rules"; then
+        log_warn "UFW pre-enable verification failed (missing SSH/80/443 rule); leaving UFW disabled to prevent lockout"
+        return 1
     fi
     
     ufw default deny incoming >/dev/null 2>&1 || true
     ufw default allow outgoing >/dev/null 2>&1 || true
-    echo "y" | ufw enable >/dev/null 2>&1
-    log_success "UFW firewall enabled with safe defaults"
+    if ! ufw --force enable >/dev/null 2>&1; then
+        log_warn "Failed to enable UFW"
+        return 1
+    fi
+
+    # Post-enable safety net: verify active rules actually allow SSH, 80, and 443
+    local post_status=""
+    post_status=$(ufw status 2>/dev/null || true)
+    if ! grep -qE "(${ssh_port}/tcp|22/tcp)[[:space:]].*ALLOW" <<< "$post_status" \
+        || ! grep -qE '80(/tcp)?[[:space:]].*ALLOW' <<< "$post_status" \
+        || ! grep -qE '443(/tcp)?[[:space:]].*ALLOW' <<< "$post_status"; then
+        log_warn "UFW post-enable check missing SSH/80/443 ALLOW; disabling UFW to prevent lockout"
+        ufw disable >/dev/null 2>&1 || true
+        return 1
+    fi
+
+    log_success "UFW firewall enabled with safe defaults (SSH ${ssh_port}/tcp, 80/tcp, 443/tcp)"
     return 0
 }
 
@@ -6075,12 +6128,7 @@ phase_security_hardening() {
     
     # Detect actual SSH port before configuring security tools that reference it
     local _sec_ssh_port="22"
-    if command -v sshd &>/dev/null; then
-        _sec_ssh_port=$(sshd -T 2>/dev/null | awk '/^port /{print $2; exit}' || echo "22")
-    else
-        _sec_ssh_port=$(grep -E '^Port ' /etc/ssh/sshd_config 2>/dev/null | awk '{print $2}' | tail -1 || true)
-        [[ -z "$_sec_ssh_port" ]] && _sec_ssh_port="22"
-    fi
+    _sec_ssh_port=$(detect_ssh_port)
 
     # Configure UFW FIRST — fail2ban uses banaction=ufw so UFW must be active
     # before fail2ban starts. SSH rule is committed before enable to prevent lockout.
@@ -6095,6 +6143,7 @@ phase_security_hardening() {
 
         cat > /etc/fail2ban/jail.local << FAIL2BAN
 [DEFAULT]
+ignoreip = 127.0.0.1/8 ::1
 bantime = 3600
 findtime = 600
 maxretry = 5
@@ -6116,6 +6165,8 @@ logpath = /var/log/nginx/error.log
 enabled = true
 backend = auto
 port = http,https
+findtime = 60
+maxretry = 15
 logpath = /var/log/nginx/error.log
           /var/www/*/logs/error.log
 FAIL2BAN
